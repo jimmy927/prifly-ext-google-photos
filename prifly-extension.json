@@ -15,7 +15,7 @@
     {
       "id": "pick",
       "label": "From Google Photos…",
-      "icon": "cloud",
+      "icon": "google-photos",
       "description": "Pick photos in your browser; the session starts and receives their paths"
     }
   ]
