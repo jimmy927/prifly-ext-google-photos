@@ -19,10 +19,10 @@ import type {
   ExtensionNeedsSignIn,
   ExtensionPickAnswer,
   ExtensionTool,
+  ExtensionToolContext,
   LauncherFlag,
   SettingValues,
 } from "@prifly/extension-api";
-import type { NextApi, NextToolContext } from "../host-next";
 
 /** A connected account the fake knows, with the scopes it was granted. */
 export type FakeAccount = { id: string; provider: string; account: string; scopes: string[] };
@@ -188,10 +188,16 @@ export function fakeApi(
     connections?: ExtensionConnectionsApi;
     settings?: SettingValues;
     folder?: string;
-    /** Give the api an `openUrl` that records (a prifly that has it). */
-    openUrl?: boolean;
-    /** The session's scratchpad on the tool context (a prifly that has it). */
-    scratchpad?: string | null;
+    /**
+     * "open-url" is in `features` and `openUrl` records the url and answers true ("opens") or
+     * false ("refuses"); left out, the feature is absent (`openUrl` then must not be called).
+     */
+    openUrl?: "opens" | "refuses";
+    /**
+     * "tool-scratchpad" is in `features` and the context's `scratchpad` is this folder, or throws
+     * for "throws"; left out, the feature is absent.
+     */
+    scratchpad?: string;
   } = {},
 ): FakeApi {
   let tools: ExtensionTool[] = [];
@@ -204,8 +210,14 @@ export function fakeApi(
     notices: [],
     logs: [],
   };
-  const api: NextApi = {
-    features: ["settings", "start-session", "session-lookup"],
+  const api: ExtensionApi = {
+    features: [
+      "settings",
+      "start-session",
+      "session-lookup",
+      ...(options.openUrl === undefined ? [] : ["open-url"]),
+      ...(options.scratchpad === undefined ? [] : ["tool-scratchpad"]),
+    ],
     ...(options.settings === undefined ? {} : { settings: options.settings }),
     ...(options.connections === undefined ? {} : { connections: options.connections }),
     tools: {
@@ -236,16 +248,25 @@ export function fakeApi(
     start: async () => ({ started: false, reason: "A fake api starts no session." }),
     snooze: () => undefined,
     dialog: async () => null,
-    ...(options.openUrl === true ? { openUrl: (url: string) => void fake.opened.push(url) } : {}),
+    openUrl: async (url) => {
+      fake.opened.push(url);
+      return options.openUrl === "opens";
+    },
   };
   const callTool: FakeApi["callTool"] = (name, args, pick = null, call = {}) => {
     const tool = tools.find((each) => each.name === name);
     if (tool === undefined) throw new Error(`No tool ${name} registered`);
-    const ctx: NextToolContext = {
+    const ctx: ExtensionToolContext = {
       session: call.session ?? "fake-session",
       pick: async () => pick,
       signal: call.signal ?? new AbortController().signal,
-      ...(options.scratchpad === undefined ? {} : { scratchpad: options.scratchpad }),
+      // Like prifly's: a getter that throws when the folder cannot be found.
+      get scratchpad(): string {
+        if (options.scratchpad === undefined || options.scratchpad === "throws") {
+          throw new Error("prifly cannot find the session's scratchpad");
+        }
+        return options.scratchpad;
+      },
     };
     return tool.call(args, ctx);
   };

@@ -163,17 +163,56 @@ test("with no scratchpad and no dir the tool refuses, and a relative dir too", a
   await expect(pick(r, { dir: join(r.folder, "ok"), videos: "yes" })).rejects.toThrow("videos");
 });
 
-test("without api.openUrl the chip is the way in, and the text says so", async () => {
+/** A pick nobody finishes, with the chip's first detail line seen while it waits. */
+async function unfinished(openUrl: "absent" | "refuses") {
+  let firstDetail: string | undefined;
   const r = await rig({
-    openUrl: false,
+    openUrl,
     picker: { pollsUntilPicked: Infinity, timeoutIn: "10s" },
     onSleep: (n, self) => {
-      if (n === 1) expect(chipsNow(self)[0]?.details[0]).toStartWith("Click this chip");
+      if (n === 1) firstDetail = chipsNow(self)[0]?.details[0];
     },
   });
-  expect(await pick(r)).toBe(`${NOTHING} ${CLICK_CHIP}`);
+  return { r, text: await pick(r), firstDetail };
+}
+
+test("without the open-url feature the chip is the way in, and openUrl is not called", async () => {
+  const { r, text, firstDetail } = await unfinished("absent");
+  expect(text).toBe(`${NOTHING} ${CLICK_CHIP}`);
+  expect(firstDetail).toStartWith("Click this chip");
   expect(r.fake.opened).toEqual([]);
   expect(await r.fake.act("p1", "reopen")).toBe("That pick is over.");
+});
+
+test("an openUrl that answers false is treated like no openUrl", async () => {
+  const { r, text, firstDetail } = await unfinished("refuses");
+  expect(text).toBe(`${NOTHING} ${CLICK_CHIP}`);
+  expect(firstDetail).toStartWith("Click this chip");
+  expect(r.fake.opened).toEqual(["https://photos.google.com/picker/sess-1/autoclose"]);
+});
+
+test("reopen says to click the chip when openUrl answers false", async () => {
+  let said = "";
+  const r = await rig({
+    openUrl: "refuses",
+    onSleep: (n, self) => {
+      if (n === 1) {
+        void self.fake.act("p1", "reopen").then((text) => {
+          said = text;
+        });
+      }
+    },
+  });
+  await pick(r);
+  await Bun.sleep(0);
+  expect(said).toBe("Click the chip to open the picker.");
+});
+
+test("a scratchpad that throws makes the tool refuse, and dir still works", async () => {
+  const r = await rig({ scratchpad: "throws" });
+  await expect(pick(r)).rejects.toThrow(NO_FOLDER);
+  expect(r.picker.created).toEqual([]);
+  expect(await pick(r, { dir: join(r.folder, "ok") })).toContain("google-photos-p1");
 });
 
 test("with no Google connection it signs in with no options, then picks", async () => {

@@ -6,7 +6,6 @@
 
 import { chooseConnection, connectionFetcher, NO_CONNECTIONS, signInAgainText } from "./account";
 import { type DownloadOptions, downloadAll, lineOf, type SavedFile, skippedLine } from "./download";
-import { hasOpenUrl } from "./host-next";
 import {
   createSession,
   deadlineOf,
@@ -67,11 +66,10 @@ function minutesText(ms: number): string {
 }
 
 /** Opens the picker in the reader's browser; true when it did, false when the chip is the way in. */
-async function openPicker(rt: Runtime, url: string): Promise<boolean> {
-  if (!hasOpenUrl(rt.api)) return false;
+export async function openPicker(rt: Runtime, url: string): Promise<boolean> {
+  if (rt.api.features?.includes("open-url") !== true) return false;
   try {
-    await rt.api.openUrl(url);
-    return true;
+    return await rt.api.openUrl(url);
   } catch (error) {
     rt.api.log("open-url-failed", { message: error instanceof Error ? error.message : "unknown" });
     return false;

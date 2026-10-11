@@ -52,8 +52,8 @@ export async function rig(
   options: {
     picker?: FakePickerOptions;
     accounts?: FakeAccount[];
-    openUrl?: boolean;
-    scratchpad?: false;
+    openUrl?: "absent" | "opens" | "refuses";
+    scratchpad?: false | "throws";
     onSleep?: (n: number, rig: Rig) => void;
     beforeActivate?: (folder: string) => Promise<void>;
   } = {},
@@ -64,6 +64,7 @@ export async function rig(
   await mkdir(folder, { recursive: true });
   await options.beforeActivate?.(folder);
   const scratch = options.scratchpad === false ? null : join(tmp, "scratch");
+  const given = options.scratchpad === "throws" ? "throws" : scratch;
   const picker = fakePicker(options.picker);
   const connections = fakeConnections({
     accounts: options.accounts ?? [{ ...GOOGLE }],
@@ -73,8 +74,8 @@ export async function rig(
   const fake = fakeApi({
     connections: connections.connections,
     folder,
-    openUrl: options.openUrl ?? true,
-    ...(scratch === null ? {} : { scratchpad: scratch }),
+    ...(options.openUrl === "absent" ? {} : { openUrl: options.openUrl ?? "opens" }),
+    ...(given === null ? {} : { scratchpad: given }),
   });
   const clock = fakeTiming((n) => options.onSleep?.(n, made));
   deps.timing = clock.timing;

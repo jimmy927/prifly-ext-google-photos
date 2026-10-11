@@ -4,8 +4,7 @@
  */
 
 import { isAbsolute, join } from "node:path";
-import type { ExtensionTool } from "@prifly/extension-api";
-import { hasScratchpad } from "./host-next";
+import type { ExtensionApi, ExtensionTool, ExtensionToolContext } from "@prifly/extension-api";
 import { describe, runPick } from "./pick";
 import { current, deps } from "./runtime";
 
@@ -57,6 +56,16 @@ function parseArgs(args: Record<string, unknown>): Args {
 export const NO_FOLDER =
   "There is no folder to save the photos in: this prifly does not tell the tool the session's scratchpad, so pass `dir`, an absolute folder.";
 
+/** The session's scratchpad, where this prifly has it and can find the folder; else null. */
+function scratchpadOf(api: ExtensionApi, ctx: ExtensionToolContext): string | null {
+  if (api.features?.includes("tool-scratchpad") !== true) return null;
+  try {
+    return ctx.scratchpad;
+  } catch {
+    return null;
+  }
+}
+
 export function photosPickTool(): ExtensionTool {
   return {
     name: "photos_pick",
@@ -96,7 +105,7 @@ export function photosPickTool(): ExtensionTool {
     },
     async call(args, ctx) {
       const parsed = parseArgs(args);
-      const base = parsed.dir ?? (hasScratchpad(ctx) ? ctx.scratchpad : null);
+      const base = parsed.dir ?? scratchpadOf(current().api, ctx);
       if (base === null) throw new Error(NO_FOLDER);
       if (!isAbsolute(base)) throw new Error(`dir must be an absolute folder, not "${base}".`);
       const id = deps.newId();

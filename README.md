@@ -46,12 +46,13 @@ the chip always cleared.
 - `api.connections.fetch` allowing `*.googleusercontent.com` for Google tokens:
   the photos are downloaded from `lh3.googleusercontent.com`, and the token
   never leaves the host.
-- `api.openUrl(url)` and `ctx.scratchpad`. They are not in
-  `@prifly/extension-api` v0.1.0, so `host-next.ts` declares them as optional,
-  with type guards. Without `openUrl` the chip's link is the way in (the chip
-  says so, and so does the tool when nothing is picked); without a scratchpad
-  and without `dir` the tool refuses with a message. Delete `host-next.ts` once
-  the package has them.
+- `api.openUrl(url)` and `ctx.scratchpad` (`@prifly/extension-api` v0.2.0).
+  Both are used only where `api.features` has "open-url" and "tool-scratchpad".
+  Without `openUrl`, or when it answers `false`, the chip's link is the way in
+  (the chip says so, and so does the tool when nothing is picked). `scratchpad`
+  is read only when `dir` is not given, and it throws when prifly cannot find
+  the folder: without the feature, or on a throw, and without `dir`, the tool
+  refuses with a message.
 
 ## What is where
 
@@ -68,8 +69,7 @@ the chip always cleared.
 | `launch.ts` | The launcher: its rows, the prompt, the pick that `launched` runs |
 | `store.ts` | Pruning `picks/` |
 | `runtime.ts` | What the module keeps while active; the injectable clock and ids |
-| `host-next.ts` | `openUrl` and `scratchpad`, until `@prifly/extension-api` has them |
-| `test/fake-api.ts` | The template's fake `api`, extended with an `openUrl` recorder, a scratchpad, a prompt recorder and `act` for chip actions |
+| `test/fake-api.ts` | The template's fake `api`, extended with the "open-url" and "tool-scratchpad" features (`openUrl` opens or refuses, a scratchpad getter that can throw), a prompt recorder and `act` for chip actions |
 | `test/fake-picker.ts` | A fake Google (photospicker and lh3) and a fake clock |
 | `test/rig.ts` | Activates the extension against the fakes in a temp folder |
 | `test/*.test.ts` | Tests of the Picker client, the tool and the launcher |

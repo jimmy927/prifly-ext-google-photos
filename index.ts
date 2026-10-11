@@ -5,8 +5,8 @@
  */
 
 import type { ExtensionApi, Launch, LaunchChoice } from "@prifly/extension-api";
-import { hasOpenUrl } from "./host-next";
 import { choicesOf, launchOf, PICK, startPick } from "./launch";
+import { openPicker } from "./pick";
 import { createRuntime, current, holder } from "./runtime";
 import { prunePicks } from "./store";
 import { photosPickTool } from "./tool";
@@ -24,9 +24,9 @@ export async function activate(api: ExtensionApi): Promise<() => void> {
       return "Cancelled the pick.";
     }
     if (action !== REOPEN) throw new Error(`No action ${action}`);
-    if (!hasOpenUrl(api)) return "Click the chip to open the picker.";
-    await api.openUrl(running.url);
-    return "Opened the picker again.";
+    return (await openPicker(rt, running.url))
+      ? "Opened the picker again."
+      : "Click the chip to open the picker.";
   });
   const removed = await prunePicks(api.folder, Date.now()).catch(() => 0);
   api.log("activated", { pruned: removed });
