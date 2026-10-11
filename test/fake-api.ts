@@ -22,6 +22,7 @@ import type {
   LauncherFlag,
   SettingValues,
 } from "@prifly/extension-api";
+import type { NextApi, NextToolContext } from "../host-next";
 
 /** A connected account the fake knows, with the scopes it was granted. */
 export type FakeAccount = { id: string; provider: string; account: string; scopes: string[] };
@@ -112,12 +113,16 @@ export function fakeConnections(
   const connections: ExtensionConnectionsApi = {
     list: (wanted) =>
       accounts.filter((each) => wanted === undefined || each.provider === wanted).map(view),
-    async fetch(id, request, _options?: ExtensionFetchOptions) {
+    async fetch(id, request, fetchOptions?: ExtensionFetchOptions) {
       const account = find(id);
       const token = endpoint.issue(id);
       if (token === null) return needsSignIn(account);
       // Two calls: Bun types a string and a Request as separate overloads of the constructor.
-      const sent = typeof request === "string" ? new Request(request) : new Request(request);
+      // The method, body and signal in `fetchOptions` are sent, as the host's fetch sends them.
+      const sent =
+        typeof request === "string"
+          ? new Request(request, fetchOptions)
+          : new Request(request, fetchOptions);
       sent.headers.set("Authorization", `Bearer ${token}`);
       requests.push(sent);
       return await provider(new Request(sent));
@@ -163,7 +168,14 @@ export type FakeApi = {
     name: string,
     args: Record<string, unknown>,
     pick?: ExtensionPickAnswer,
+    call?: { signal?: AbortSignal; session?: string },
   ) => Promise<string>;
+  /** The urls `api.openUrl` was given (only on a fake made with `openUrl: true`). */
+  opened: string[];
+  /** What `api.prompt` sent into which session. */
+  prompts: { session: string; text: string }[];
+  /** The reader choosing a chip's action: calls the handler given to `api.onAction`. */
+  act: (key: string, action: string) => Promise<string>;
   shown: { bySession: Record<string, Decoration[]>; statusBar: Decoration[] }[];
   flags: Map<string, LauncherFlag | null>;
   notices: { text: string; tone: string | undefined; session: string | undefined }[];
@@ -176,16 +188,23 @@ export function fakeApi(
     connections?: ExtensionConnectionsApi;
     settings?: SettingValues;
     folder?: string;
+    /** Give the api an `openUrl` that records (a prifly that has it). */
+    openUrl?: boolean;
+    /** The session's scratchpad on the tool context (a prifly that has it). */
+    scratchpad?: string | null;
   } = {},
 ): FakeApi {
   let tools: ExtensionTool[] = [];
-  const fake: Omit<FakeApi, "api" | "tools" | "callTool"> = {
+  let handler: Parameters<ExtensionApi["onAction"]>[0] | undefined;
+  const fake: Omit<FakeApi, "api" | "tools" | "callTool" | "act"> = {
+    opened: [],
+    prompts: [],
     shown: [],
     flags: new Map(),
     notices: [],
     logs: [],
   };
-  const api: ExtensionApi = {
+  const api: NextApi = {
     features: ["settings", "start-session", "session-lookup"],
     ...(options.settings === undefined ? {} : { settings: options.settings }),
     ...(options.connections === undefined ? {} : { connections: options.connections }),
@@ -200,7 +219,9 @@ export function fakeApi(
     notify: (text, notifyOptions) =>
       void fake.notices.push({ text, tone: notifyOptions?.tone, session: notifyOptions?.session }),
     machines: { report: () => undefined },
-    onAction: () => undefined,
+    onAction: (given) => {
+      handler = given;
+    },
     sessions: () => [],
     session: () => null,
     log: (event, fields) => void fake.logs.push({ event, fields }),
@@ -208,20 +229,29 @@ export function fakeApi(
     paths: [],
     cloud: { sessions: async () => [], transcript: async () => [] },
     accounts: () => [],
-    prompt: async () => ({ delivered: false }),
+    prompt: async (session, text) => {
+      fake.prompts.push({ session, text });
+      return { delivered: true };
+    },
     start: async () => ({ started: false, reason: "A fake api starts no session." }),
     snooze: () => undefined,
     dialog: async () => null,
+    ...(options.openUrl === true ? { openUrl: (url: string) => void fake.opened.push(url) } : {}),
   };
-  const callTool: FakeApi["callTool"] = (name, args, pick = null) => {
+  const callTool: FakeApi["callTool"] = (name, args, pick = null, call = {}) => {
     const tool = tools.find((each) => each.name === name);
     if (tool === undefined) throw new Error(`No tool ${name} registered`);
-    const ctx = {
-      session: "fake-session",
+    const ctx: NextToolContext = {
+      session: call.session ?? "fake-session",
       pick: async () => pick,
-      signal: new AbortController().signal,
+      signal: call.signal ?? new AbortController().signal,
+      ...(options.scratchpad === undefined ? {} : { scratchpad: options.scratchpad }),
     };
     return tool.call(args, ctx);
   };
-  return { api, tools: () => tools, callTool, ...fake };
+  const act: FakeApi["act"] = async (key, action) => {
+    if (handler === undefined) throw new Error("No onAction handler registered");
+    return await handler(key, action);
+  };
+  return { api, tools: () => tools, callTool, act, ...fake };
 }

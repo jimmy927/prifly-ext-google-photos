@@ -1,39 +1,49 @@
 /**
- * The template extension: what prifly imports. `activate` is given the api
- * and registers the extension's MCP tool; the other exports answer the
- * launcher (`choices`, `launch`) and the panel (`panel`) the manifest
- * declares. Types come from `@prifly/extension-api` with `import type`, so
- * nothing of it is loaded at run time.
+ * Google Photos for prifly, through the Picker API: what prifly imports.
+ * `activate` registers `photos_pick` and the chip's actions; `choices`,
+ * `launch` and `launched` answer the launcher "From Google Photos…".
  */
 
-import type { ExtensionApi, Launch, LaunchBoard, PanelRequest } from "@prifly/extension-api";
-import { board, launchOf, THINGS } from "./things";
-import { whoAmITool } from "./whoami-tool";
+import type { ExtensionApi, Launch, LaunchChoice } from "@prifly/extension-api";
+import { hasOpenUrl } from "./host-next";
+import { choicesOf, launchOf, PICK, startPick } from "./launch";
+import { createRuntime, current, holder } from "./runtime";
+import { prunePicks } from "./store";
+import { photosPickTool } from "./tool";
+import { CANCEL, REOPEN } from "./waiting";
 
-let api: ExtensionApi | null = null;
-
-export function activate(given: ExtensionApi): () => void {
-  api = given;
-  // Absent on an older prifly: optional, like every part added after the first version.
-  given.tools?.register([whoAmITool(() => api?.connections)]);
-  given.log("activated", { things: THINGS.length });
+export async function activate(api: ExtensionApi): Promise<() => void> {
+  const rt = createRuntime(api);
+  holder.runtime = rt;
+  api.tools?.register([photosPickTool()]);
+  api.onAction(async (key, action) => {
+    const running = rt.running.get(key);
+    if (running === undefined) return "That pick is over.";
+    if (action === CANCEL) {
+      running.cancel();
+      return "Cancelled the pick.";
+    }
+    if (action !== REOPEN) throw new Error(`No action ${action}`);
+    if (!hasOpenUrl(api)) return "Click the chip to open the picker.";
+    await api.openUrl(running.url);
+    return "Opened the picker again.";
+  });
+  const removed = await prunePicks(api.folder, Date.now()).catch(() => 0);
+  api.log("activated", { pruned: removed });
   return () => {
-    api = null;
+    for (const running of rt.running.values()) running.cancel();
+    holder.runtime = null;
   };
 }
 
-/** The launcher `things`: its board, narrowed by what the reader typed. */
-export function choices(_launchId: string, query: string): LaunchBoard {
-  return board(query);
+export function choices(_launchId: string): LaunchChoice[] {
+  return choicesOf(current());
 }
 
-/** The session a picked thing starts. */
-export function launch(_launchId: string, key: string, input: string): Launch {
-  return launchOf(key, input);
+export function launch(_launchId: string, key: string, input: string): Promise<Launch> {
+  return launchOf(current(), key, input);
 }
 
-/** What the panel's page asks for at `api/<path>`; answered as JSON. */
-export function panel(_panelId: string, request: PanelRequest): unknown {
-  if (request.path === "things") return { things: THINGS };
-  throw new Error(`Nothing at api/${request.path}`);
+export function launched(_launchId: string, key: string, sessionId: string): void {
+  if (key === PICK) startPick(current(), sessionId);
 }
