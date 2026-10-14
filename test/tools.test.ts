@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PICTURE, rawItem } from "./fake-helper";
+import { framed, PICTURE, rawItem } from "./fake-helper";
 import { type Rig, rig } from "./rig";
 
 let world: Rig | null = null;
@@ -146,17 +146,77 @@ describe("photos_albums", () => {
   });
 });
 
+/** The two entries the live `/people` page held (2026-10-14): the reader and their partner. */
+const ACCOUNTS_BLOCK = `AF_initDataCallback({key: 'ds:0', hash: '1', data:[[["AF1QipMakSfH-CIWYPqmU6_jjf7UBNfL",["https://lh3.googleusercontent.com/a/me"]],["AF1QipM5PI8hw22sO9kDQyVDtsntiOgn",["https://lh3.googleusercontent.com/a/partner"],"partner@example.com"]]], sideChannel: {}});`;
+
 describe("photos_people", () => {
-  test("reads the people page and names the rpcids behind its data", async () => {
+  test("reads the face groups with yQelMe from the people page's path", async () => {
+    const w = await rig();
+    world = w;
+    w.helper.rpcs["yQelMe"] = () => [
+      [
+        [
+          "AF1QipFaceGroupAnna00001",
+          ["https://photos.fife.usercontent.google.com/pw/anna"],
+          "Anna",
+        ],
+        ["AF1QipFaceGroupPet000002", ["https://photos.fife.usercontent.google.com/pw/pet"]],
+      ],
+      null,
+    ];
+    const answer = await w.fake.callTool("photos_people", {});
+    const sent = w.helper.rpcCalls("yQelMe");
+    expect(sent.map((call) => call.payload)).toEqual([[null, null, null, [[1, null, 1]]]]);
+    expect(new URL(sent[0]?.request.url ?? "").searchParams.get("source-path")).toBe("/people");
+    expect(answer).toContain("2 people and pets");
+    expect(answer).toContain("- AF1QipFaceGroupAnna00001 | Anna");
+    expect(answer).toContain("- AF1QipFaceGroupPet000002 | (no name)");
+    expect(w.helper.pageCalls().map((call) => new URL(call.request.url).pathname)).toEqual(["/"]);
+  });
+
+  test("takes face groups from a page block a face-groups rpcid produced", async () => {
     const w = await rig();
     world = w;
     w.helper.pages["/people"] = {
       status: 200,
-      body: `<script>var AF_dataServiceRequests = {'ds:0' : {id:'Pe0pl',request:[]}};</script><script>AF_initDataCallback({key: 'ds:0', hash: '1', data:[[["AF1QipPersonAnna000001",["https://lh3.googleusercontent.com/f"],"Anna"]]], sideChannel: {}});</script>`,
+      body: `<script>var AF_dataServiceRequests = {'ds:1' : {id:'yQelMe',request:[]}};</script><script>AF_initDataCallback({key: 'ds:1', hash: '1', data:[[["AF1QipPersonAnna000001",["https://lh3.googleusercontent.com/f"],"Anna"]]], sideChannel: {}});</script>`,
     };
     const answer = await w.fake.callTool("photos_people", {});
     expect(answer).toContain("- AF1QipPersonAnna000001 | Anna");
-    expect(answer).toContain("rpcids Pe0pl");
+  });
+
+  test("never lists the sharing accounts as people, and says what it saw", async () => {
+    const w = await rig();
+    world = w;
+    w.helper.rpcReplies.push({ status: 200, body: framed("yQelMe", [[], null]) });
+    w.helper.pages["/people"] = {
+      status: 200,
+      body: `<script>${ACCOUNTS_BLOCK}</script><script>var x = {"rpc":"sCpehe"};</script>`,
+    };
+    const answer = await w.fake.callTool("photos_people", {});
+    expect(answer).toContain("No face groups could be read");
+    expect(answer).not.toContain("AF1QipMakSfH-CIWYPqmU6_jjf7UBNfL");
+    expect(answer).not.toContain("partner@example.com");
+    expect(answer).toContain("yQelMe answered a list of 2, with 0 face-group entries.");
+    expect(answer).toContain(
+      "ds:0 (no rpcid): 0 face-group entries and 2 account entries (skipped)",
+    );
+    expect(answer).toContain("Face-groups rpcids named in the page: sCpehe.");
+    expect(answer).toContain("call photos_api with rpcid yQelMe");
+  });
+
+  test("a refused face-groups call still reads the page and says why", async () => {
+    const w = await rig();
+    world = w;
+    w.helper.rpcReplies.push({
+      status: 200,
+      body: `)]}'\n\n[["wrb.fr","yQelMe",null,null,null,[3],"generic"]]\n`,
+    });
+    w.helper.pages["/people"] = { status: 200, body: "<html></html>" };
+    const answer = await w.fake.callTool("photos_people", {});
+    expect(answer).toContain("yQelMe gave nothing:");
+    expect(answer).toContain("The /people page has no data blocks.");
+    expect(answer).toContain("Face-groups rpcids named in the page: none.");
   });
 
   test("a redirect of the people page, the home page signed in, is not a sign-in", async () => {
@@ -197,6 +257,29 @@ describe("photos_download", () => {
     expect(resized).toContain(join(dir, `2025-08-20-${KITTEN2.slice(-10)}.jpg`));
     expect(existsSync(join(dir, "2025-07-01-IMG_1.jpg"))).toBe(true);
     expect(w.helper.rpcCalls("VrseUb")).toHaveLength(0);
+  });
+
+  test("items on photos.fife.usercontent.google.com (as live) get thumbnails and downloads", async () => {
+    const w = await rig();
+    world = w;
+    const fife = { host: "photos.fife.usercontent.google.com" };
+    w.helper.rpcs["EzkLib"] = () => [
+      [rawItem(KITTEN, { ...fife, taken: Date.UTC(2025, 6, 1) }), rawItem(KITTEN2, fife)],
+      "",
+    ];
+    const found = await w.fake.callTool("photos_search", { query: "cat" });
+    expect(found).not.toContain("no thumbnail");
+    await w.fake.callTool("photos_download", { ids: [KITTEN] });
+    await w.fake.callTool("photos_download", { ids: [KITTEN2], size: 1600 });
+    expect(w.helper.pictureCalls().map((call) => call.request.url)).toEqual([
+      `https://${fife.host}/pw/${KITTEN}=w256-h256-c`,
+      `https://${fife.host}/pw/${KITTEN2}=w256-h256-c`,
+      `https://${fife.host}/pw/${KITTEN}=d`,
+      `https://${fife.host}/pw/${KITTEN2}=w1600-h1600`,
+    ]);
+    expect(
+      existsSync(join(w.scratch, "google-photos", `2025-07-01-${KITTEN.slice(-10)}.jpg`)),
+    ).toBe(true);
   });
 
   test("an unknown key is looked up once; a video is skipped unless asked", async () => {

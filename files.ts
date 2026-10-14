@@ -1,5 +1,6 @@
 /**
- * Pictures to files: the size suffix an `lh3.googleusercontent.com` base URL takes, file names,
+ * Pictures to files: the size suffix an item's base URL (`photos.fife.usercontent.google.com/pw/…`,
+ * or `lh3.googleusercontent.com/…` in older answers) takes, file names,
  * and writing the bytes the Helper brought back as base64.
  */
 

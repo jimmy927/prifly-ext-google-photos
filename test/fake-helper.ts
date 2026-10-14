@@ -57,12 +57,21 @@ export function framed(rpcid: string, value: unknown): string {
 /** A media item as the API sends it. */
 export function rawItem(
   key: string,
-  options: { taken?: number; uploaded?: number; video?: boolean; w?: number; h?: number } = {},
+  options: {
+    taken?: number;
+    uploaded?: number;
+    video?: boolean;
+    w?: number;
+    h?: number;
+    /** The picture host; live answers (2026-10-14) give `photos.fife.usercontent.google.com`. */
+    host?: string;
+  } = {},
 ): unknown[] {
   const extras: Record<string, unknown> = options.video === true ? { "76647426": [12_000] } : {};
+  const host = options.host ?? "lh3.googleusercontent.com";
   return [
     key,
-    [`https://lh3.googleusercontent.com/pw/${key}`, options.w ?? 4032, options.h ?? 3024],
+    [`https://${host}/pw/${key}`, options.w ?? 4032, options.h ?? 3024],
     options.taken ?? Date.UTC(2025, 6, 14, 13, 2),
     `dedup-${key}`,
     7_200_000,
@@ -84,6 +93,10 @@ function declaredSites(): RegExp[] {
     return new RegExp(`^${escaped}$`);
   });
 }
+
+/** The hosts Google Photos serves pictures from. */
+export const isPictureHost = (hostname: string): boolean =>
+  hostname.endsWith(".googleusercontent.com") || hostname === "photos.fife.usercontent.google.com";
 
 type Rpc = (payload: unknown) => unknown;
 
@@ -128,7 +141,7 @@ export function fakeHelper(status: Partial<ExtensionHelperStatus> = {}): FakeHel
   });
   const route = (request: HelperFetchRequest, rpcid: string, payload: unknown): Reply => {
     const url = new URL(request.url);
-    if (url.hostname.endsWith("googleusercontent.com")) {
+    if (isPictureHost(url.hostname)) {
       return (
         fake.pictureReplies.shift() ?? {
           status: 200,
@@ -159,8 +172,7 @@ export function fakeHelper(status: Partial<ExtensionHelperStatus> = {}): FakeHel
     paces: [],
     rpcCalls: (rpcid) =>
       fake.calls.filter((c) => c.rpcid !== "" && (rpcid === undefined || c.rpcid === rpcid)),
-    pictureCalls: () =>
-      fake.calls.filter((c) => new URL(c.request.url).hostname.endsWith("googleusercontent.com")),
+    pictureCalls: () => fake.calls.filter((c) => isPictureHost(new URL(c.request.url).hostname)),
     pageCalls: () =>
       fake.calls.filter(
         (c) => c.rpcid === "" && new URL(c.request.url).hostname === "photos.google.com",

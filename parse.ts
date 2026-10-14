@@ -7,7 +7,10 @@
 export type Item = {
   /** The media key: what every other call and `photos_download` take. */
   key: string;
-  /** The `lh3.googleusercontent.com` URL a size suffix is added to. */
+  /**
+   * The URL a size suffix is added to: `photos.fife.usercontent.google.com/pw/…` live (2026-10-14),
+   * `lh3.googleusercontent.com/…` in older answers.
+   */
   baseUrl: string;
   width: number | null;
   height: number | null;
@@ -129,8 +132,11 @@ export function parseItemInfo(value: unknown): ItemInfo | null {
   return { item, downloadUrl: str(info[1]), originalUrl: str(info[7]) };
 }
 
-const FACE_URL = /^https:\/\/lh\d\.googleusercontent\.com\//;
+/** A picture on either host Google Photos serves them from (both in the manifest's helper.sites). */
+const FACE_URL =
+  /^https:\/\/(lh\d\.googleusercontent\.com|photos\.fife\.usercontent\.google\.com)\//;
 const KEY = /^[A-Za-z0-9_-]{20,}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** The first face URL in the first two levels of an array. */
 function faceIn(entry: unknown[]): string {
@@ -162,21 +168,50 @@ function personOf(entry: unknown[]): Person | null {
   return { key, name: nameIn(entry, key), face };
 }
 
+/** A media item (`[key, [url, w, h, …], takenMs, …]`), which holds a picture but is no person. */
+function isMediaItem(entry: unknown[]): boolean {
+  const item = parseItem(entry);
+  return item !== null && item.width !== null && item.height !== null && item.takenMs !== null;
+}
+
+export type People = {
+  /** Entries taken as face groups: a key, a face, and a name that is not an address. */
+  people: Person[];
+  /**
+   * Entries shaped like a person but named by an e-mail address: the accounts the library is
+   * shared with (the reader's partner), which is what the `/people` page's HTML held live.
+   */
+  accounts: Person[];
+};
+
 /**
- * The people in the `/people` page's data: arrays whose `[0]` is a key and that hold a face URL.
- * A guess at the shape (docs/page-notes.md, "People"); each key once, in page order.
+ * The face groups in an answer or a page's data: arrays whose `[0]` is a key and that hold a face
+ * URL. Media items are skipped. An entry named by an e-mail address is an account, not a face
+ * group, and so is every entry in the same list as one (live, the unnamed reader sat beside their
+ * partner's address). A guess at the shape (docs/page-notes.md, "People"); each key once, in order.
  */
-export function parsePeople(blocks: Iterable<unknown>): Person[] {
-  const seen = new Map<string, Person>();
-  const visit = (value: unknown, depth: number): void => {
-    if (!Array.isArray(value) || depth > 8) return;
-    const person = personOf(value);
-    if (person !== null) {
-      if (!seen.has(person.key)) seen.set(person.key, person);
-      return;
-    }
-    for (const each of value) visit(each, depth + 1);
+export function parsePeople(blocks: Iterable<unknown>): People {
+  const people = new Map<string, Person>();
+  const accounts = new Map<string, Person>();
+  const add = (into: Map<string, Person>, person: Person): void => {
+    if (!into.has(person.key)) into.set(person.key, person);
   };
-  for (const block of blocks) visit(block, 0);
-  return [...seen.values()];
+  const visit = (value: unknown, depth: number): void => {
+    if (!Array.isArray(value) || depth > 8 || isMediaItem(value)) return;
+    const found: Person[] = [];
+    for (const each of value) {
+      const person = Array.isArray(each) && !isMediaItem(each) ? personOf(each) : null;
+      if (person === null) visit(each, depth + 1);
+      else found.push(person);
+    }
+    const into = found.some((person) => EMAIL.test(person.name)) ? accounts : people;
+    for (const person of found) add(into, person);
+  };
+  for (const block of blocks) {
+    // A block that is itself one entry.
+    const person = Array.isArray(block) && !isMediaItem(block) ? personOf(block) : null;
+    if (person === null) visit(block, 0);
+    else add(EMAIL.test(person.name) ? accounts : people, person);
+  }
+  return { people: [...people.values()], accounts: [...accounts.values()] };
 }

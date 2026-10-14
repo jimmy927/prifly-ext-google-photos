@@ -107,9 +107,38 @@ describe("parsing", () => {
       [anna, unnamed, anna],
       ["short", "https://lh3.googleusercontent.com/x"],
     ];
-    expect(parsePeople([block])).toEqual([
-      { key: anna[0] as string, name: "Anna", face: "https://lh3.googleusercontent.com/face1" },
-      { key: unnamed[0] as string, name: "", face: "https://lh3.googleusercontent.com/face2" },
+    expect(parsePeople([block])).toEqual({
+      people: [
+        { key: anna[0] as string, name: "Anna", face: "https://lh3.googleusercontent.com/face1" },
+        { key: unnamed[0] as string, name: "", face: "https://lh3.googleusercontent.com/face2" },
+      ],
+      accounts: [],
+    });
+  });
+
+  test("people: a face on photos.fife.usercontent.google.com counts; media items do not", () => {
+    const face = "https://photos.fife.usercontent.google.com/pw/face";
+    const group = ["AF1QipFaceGroup0000001", [face], "Rex"];
+    const item = rawItem("AF1QipMediaItem0000001", { host: "photos.fife.usercontent.google.com" });
+    expect(parsePeople([[[group, item]]])).toEqual({
+      people: [{ key: group[0] as string, name: "Rex", face }],
+      accounts: [],
+    });
+  });
+
+  test("people: a list holding an address is accounts (the live /people page's), never people", () => {
+    // The shape the live /people page held on 2026-10-14: the reader, unnamed, beside the partner.
+    const me = ["AF1QipMakSfH-CIWYPqmU6_jjf7UBNfL", ["https://lh3.googleusercontent.com/a/me"]];
+    const partner = [
+      "AF1QipM5PI8hw22sO9kDQyVDtsntiOgn",
+      ["https://lh3.googleusercontent.com/a/p"],
+      "partner@example.com",
+    ];
+    const read = parsePeople([[[me, partner]]]);
+    expect(read.people).toEqual([]);
+    expect(read.accounts.map((each) => each.key)).toEqual([
+      "AF1QipMakSfH-CIWYPqmU6_jjf7UBNfL",
+      "AF1QipM5PI8hw22sO9kDQyVDtsntiOgn",
     ]);
   });
 });

@@ -73,6 +73,11 @@ export function dataRequests(html: string): Map<string, { rpcid: string; request
   return found;
 }
 
+/** Which of `rpcids` the page names anywhere in quotes (its inline JS, say), in `rpcids`' order. */
+export function rpcidsNamed(html: string, rpcids: readonly string[]): string[] {
+  return rpcids.filter((rpcid) => new RegExp(`["']${rpcid}["']`).test(html));
+}
+
 /** True when an HTML page is Google's sign-in page rather than Photos. */
 export function isSignInPage(url: string, html: string): boolean {
   if (/^https:\/\/accounts\.google\.com\//.test(url)) return true;

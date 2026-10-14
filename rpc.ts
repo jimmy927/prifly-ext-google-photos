@@ -1,6 +1,7 @@
 /**
  * The rpcids the plugin calls and their payloads, and which rpcids `photos_api` may send without
- * asking. All taken from Google Photos Toolkit and unverified live: see docs/page-notes.md.
+ * asking. Mostly taken from Google Photos Toolkit; `EzkLib` and `Z5xsfc` are confirmed live, the
+ * face-groups call (`yQelMe`) is not yet: see docs/page-notes.md.
  */
 
 export const RPC = {
@@ -11,7 +12,12 @@ export const RPC = {
   albums: "Z5xsfc",
   albumItems: "snAcKc",
   itemInfo: "VrseUb",
+  /** Face groups (people and pets): `PhotosClusteringDataService.PhotosWebReadUserClusters`. */
+  people: "yQelMe",
 } as const;
+
+/** The rpcids that read face groups; data a page got from them is face groups. */
+export const CLUSTER_RPCIDS: readonly string[] = [RPC.people, "sCpehe"];
 
 export const PAGE_SIZE = 50;
 
@@ -30,6 +36,14 @@ export function albumsPayload(pageId: string | null): unknown {
 
 export function albumItemsPayload(album: string, pageId: string | null, authKey: string): unknown {
   return [album, pageId, null, authKey === "" ? null : authKey];
+}
+
+/**
+ * The face groups' payload, as one captured request sent it (github.com/clearminds/album-print-flow,
+ * `_fetch_batchexecute_yqelme`). Unverified here: docs/page-notes.md, "People".
+ */
+export function peoplePayload(): unknown {
+  return [null, null, null, [[1, null, 1]]];
 }
 
 export function itemInfoPayload(key: string): unknown {
@@ -52,6 +66,10 @@ export const READ_ONLY: Readonly<Record<string, string>> = {
   F2A0H: "shared links",
   zy0IHe: "trash (list)",
   e9T5je: "partner-shared items (list)",
+  // Named PhotosWebReadUserClusters and PhotosReadClustersById in the web client's rpc table
+  // (github.com/tnc1997/dart-google-photos-internal-api-client, rpc_id.dart): reads by name.
+  yQelMe: "face groups (people and pets)",
+  sCpehe: "face groups by key",
 };
 
 /** The writes Google Photos Toolkit names, to say on the confirm card what a call would do. */

@@ -4,7 +4,8 @@
  * the pace of the two lanes once.
  *
  * Every call to photos.google.com carries `site: "photos.google.com"`, so all tools share one lane
- * and one pace; pictures from `*.googleusercontent.com` share the lane `googleusercontent.com`.
+ * and one pace; pictures, from `photos.fife.usercontent.google.com` or `*.googleusercontent.com`,
+ * share the lane `googleusercontent.com` (a lane is a name, not a host).
  *
  * `api.helper` is a field that may be absent (a prifly that predates the Helper).
  */

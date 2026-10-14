@@ -29,6 +29,7 @@ describe("no Picker, launcher, chips or flags remain", () => {
   test("the manifest's helper sites are photos.google.com and the picture hosts", () => {
     expect((manifest["helper"] as { sites: string[] }).sites).toEqual([
       "https://photos.google.com/*",
+      "https://photos.fife.usercontent.google.com/*",
       "https://lh3.googleusercontent.com/*",
       "https://video-downloads.googleusercontent.com/*",
     ]);

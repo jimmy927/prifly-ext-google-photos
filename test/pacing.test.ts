@@ -86,4 +86,19 @@ describe("the plugin's pace", () => {
     await w.fake.callTool("photos_search", { query: "kittens" });
     expect(w.helper.pictureCalls().map((call) => call.options["site"])).toEqual([IMAGE_SITE]);
   });
+
+  test("pictures from photos.fife.usercontent.google.com go on the same picture lane", async () => {
+    const w = await rig();
+    world = w;
+    const fife = { host: "photos.fife.usercontent.google.com" };
+    w.helper.rpcs["EzkLib"] = () => [[rawItem("AF1QipKitten000000001", fife)], null];
+    await w.fake.callTool("photos_search", { query: "kittens" });
+    await w.fake.callTool("photos_download", { ids: ["AF1QipKitten000000001"], dir: w.folder });
+    const pictures = w.helper.pictureCalls();
+    expect(pictures.map((call) => new URL(call.request.url).hostname)).toEqual([
+      fife.host,
+      fife.host,
+    ]);
+    expect(pictures.map((call) => call.options["site"])).toEqual([IMAGE_SITE, IMAGE_SITE]);
+  });
 });

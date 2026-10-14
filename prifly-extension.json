@@ -8,6 +8,7 @@
   "helper": {
     "sites": [
       "https://photos.google.com/*",
+      "https://photos.fife.usercontent.google.com/*",
       "https://lh3.googleusercontent.com/*",
       "https://video-downloads.googleusercontent.com/*"
     ],

@@ -19,7 +19,7 @@ its read-only list, which the reader confirms on a card first (`api.confirm`).
 |---|---|
 | `photos_search` | Text search, as the search box does (`query`), optionally with a named `person` (put in front of the text) and a `from` / `to` day range (filtered by day taken). Returns media keys, dates, sizes, and saves a 256 px square thumbnail of each to `<scratchpad>/google-photos/thumbs/`. At most 3 pages. |
 | `photos_recent` | What was added since the last call, by upload time. The first call lists the most recently added and sets the cursor; the cursor is kept in `state.json` in the extension's folder. |
-| `photos_people` | The people and pets Google Photos grouped faces into, read from the `/people` page's server-rendered data. |
+| `photos_people` | The people and pets Google Photos grouped faces into, read with the face-groups rpc (`yQelMe`), else from `/people` page data a face-groups rpcid produced. Never the accounts the library is shared with; when it finds nothing it names what it saw. |
 | `photos_albums` | The albums (key, title, count, shared), or with `album` the items of one. |
 | `photos_download` | Items by key as files: originals (`=d`) by default, or resized to fit `size` px (`=w<size>-h<size>`); videos (`=dv`) only with `videos: true`. Into `<scratchpad>/google-photos/` unless `dir` is given. A key no tool listed is looked up once (`VrseUb`). |
 | `photos_api` | Any rpcid with a payload, answered raw. The rpcids known to only read (`READ_ONLY` in `rpc.ts`) run at once; any other is shown on a confirm card with its payload and sent only on Confirm. Cancel answers "Not done: you cancelled". |
@@ -47,7 +47,7 @@ reader's confirm, and never loop over the whole library.
   string is parsed again.
 - Pace: every call to photos.google.com goes through one lane, at least 3 s apart and at most 120
   an hour (`helper.pace`, and again in `pacer.ts`, which refuses the 121st call in an hour rather
-  than queueing it). Pictures from `*.googleusercontent.com` have their own lane, 1 s apart, 600 an
+  than queueing it). Pictures (from `photos.fife.usercontent.google.com` and `*.googleusercontent.com`) have their own lane, 1 s apart, 600 an
   hour.
 - The status line in Settings → Extensions (`api.status`) says "Connected through Chrome 154 ·
   ada@example.com", "Signed out: sign in to Google Photos in Chrome 154" or "Not connected: pair the
