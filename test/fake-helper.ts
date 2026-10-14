@@ -1,0 +1,198 @@
+/**
+ * A fake of `api.helper` standing in for a browser signed in to photos.google.com: pages answer
+ * with HTML, `batchexecute` with a framed answer built from the test's handler for the rpcid, and
+ * picture hosts with a few bytes. Every call and `pace` is recorded. Like the real Helper it
+ * refuses a URL outside the manifest's `helper.sites`.
+ */
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type {
+  ExtensionHelperApi,
+  ExtensionHelperStatus,
+  HelperFetchRequest,
+  HelperFetchResponse,
+} from "@prifly/extension-api";
+
+export class HelperError extends Error {
+  readonly kind: string;
+  constructor(kind: string, message = kind) {
+    super(message);
+    this.kind = kind;
+  }
+}
+
+export type Reply = {
+  status: number;
+  url?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  bodyBase64?: string;
+};
+
+export type FetchCall = {
+  request: HelperFetchRequest;
+  options: Record<string, unknown>;
+  /** The rpcid of a batchexecute call, else "". */
+  rpcid: string;
+  /** The decoded payload of a batchexecute call. */
+  payload: unknown;
+};
+
+export const TOKENS = { at: "AT-token:123", fsid: "-4242", bl: "boq_photosuiserver_20261010" };
+
+export const SIGNED_IN_HTML = `<!doctype html><script>window.WIZ_global_data = {"SNlM0e":"${TOKENS.at}","FdrFJe":"${TOKENS.fsid}","cfb2h":"${TOKENS.bl}","eptZe":"/_/PhotosUi/","oPEP7c":"ada@example.com"};</script>`;
+
+/** A `batchexecute` answer as Google frames it: prefix, length lines, `wrb.fr`, `di`, `e`. */
+export function framed(rpcid: string, value: unknown): string {
+  const first = JSON.stringify([
+    ["wrb.fr", rpcid, JSON.stringify(value), null, null, null, "generic"],
+    ["di", 42],
+    ["af.httprm", 41, "-123", 7],
+  ]);
+  const second = JSON.stringify([["e", 4, null, null, first.length]]);
+  return `)]}'\n\n${first.length}\n${first}\n${second.length}\n${second}\n`;
+}
+
+/** A media item as the API sends it. */
+export function rawItem(
+  key: string,
+  options: { taken?: number; uploaded?: number; video?: boolean; w?: number; h?: number } = {},
+): unknown[] {
+  const extras: Record<string, unknown> = options.video === true ? { "76647426": [12_000] } : {};
+  return [
+    key,
+    [`https://lh3.googleusercontent.com/pw/${key}`, options.w ?? 4032, options.h ?? 3024],
+    options.taken ?? Date.UTC(2025, 6, 14, 13, 2),
+    `dedup-${key}`,
+    7_200_000,
+    options.uploaded ?? Date.UTC(2025, 6, 14, 14, 0),
+    null,
+    [],
+    extras,
+  ];
+}
+
+export const PICTURE = Buffer.from("fake-jpeg-bytes").toString("base64");
+
+function declaredSites(): RegExp[] {
+  const manifest = JSON.parse(
+    readFileSync(join(import.meta.dir, "..", "prifly-extension.json"), "utf8"),
+  ) as { helper: { sites: string[] } };
+  return manifest.helper.sites.map((pattern) => {
+    const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+    return new RegExp(`^${escaped}$`);
+  });
+}
+
+type Rpc = (payload: unknown) => unknown;
+
+export type FakeHelper = {
+  helper: ExtensionHelperApi;
+  status: ExtensionHelperStatus;
+  pages: Record<string, Reply>;
+  rpcs: Record<string, Rpc>;
+  /** The next batchexecute fetches answer these, in order, before the handlers. */
+  rpcReplies: Reply[];
+  /** The next picture fetches answer these, in order. */
+  pictureReplies: Reply[];
+  failNext(kind: string): void;
+  calls: FetchCall[];
+  paces: { site: string; pace: { gapMs: number; jitter?: number; maxPerHour?: number } }[];
+  rpcCalls(rpcid?: string): FetchCall[];
+  pictureCalls(): FetchCall[];
+  pageCalls(): FetchCall[];
+};
+
+function decode(request: HelperFetchRequest): { rpcid: string; payload: unknown } {
+  const url = new URL(request.url);
+  if (!url.pathname.endsWith("/data/batchexecute")) return { rpcid: "", payload: undefined };
+  const freq = new URLSearchParams(request.body ?? "").get("f.req") ?? "[]";
+  const inner = (JSON.parse(freq) as unknown[][][])[0]?.[0] ?? [];
+  return {
+    rpcid: url.searchParams.get("rpcids") ?? "",
+    payload: JSON.parse(String(inner[1] ?? "null")),
+  };
+}
+
+export function fakeHelper(status: Partial<ExtensionHelperStatus> = {}): FakeHelper {
+  const sites = declaredSites();
+  let failure: string | null = null;
+  const answer = (request: HelperFetchRequest, reply: Reply): HelperFetchResponse => ({
+    status: reply.status,
+    statusText: "",
+    url: reply.url ?? request.url,
+    headers: reply.headers ?? {},
+    ...(reply.bodyBase64 === undefined ? { body: reply.body ?? "" } : {}),
+    ...(reply.bodyBase64 === undefined ? {} : { bodyBase64: reply.bodyBase64 }),
+  });
+  const route = (request: HelperFetchRequest, rpcid: string, payload: unknown): Reply => {
+    const url = new URL(request.url);
+    if (url.hostname.endsWith("googleusercontent.com")) {
+      return (
+        fake.pictureReplies.shift() ?? {
+          status: 200,
+          headers: { "content-type": "image/jpeg" },
+          bodyBase64: PICTURE,
+        }
+      );
+    }
+    if (rpcid !== "") {
+      const queued = fake.rpcReplies.shift();
+      if (queued !== undefined) return queued;
+      const handler = fake.rpcs[rpcid];
+      if (handler === undefined) return { status: 200, body: framed(rpcid, null) };
+      return { status: 200, body: framed(rpcid, handler(payload)) };
+    }
+    return fake.pages[url.pathname] ?? { status: 404, body: "Not found" };
+  };
+  const fake: FakeHelper = {
+    status: { state: "connected", userScripts: false, browser: "Chrome 154", ...status },
+    pages: { "/": { status: 200, body: SIGNED_IN_HTML } },
+    rpcs: {},
+    rpcReplies: [],
+    pictureReplies: [],
+    failNext: (kind) => {
+      failure = kind;
+    },
+    calls: [],
+    paces: [],
+    rpcCalls: (rpcid) =>
+      fake.calls.filter((c) => c.rpcid !== "" && (rpcid === undefined || c.rpcid === rpcid)),
+    pictureCalls: () =>
+      fake.calls.filter((c) => new URL(c.request.url).hostname.endsWith("googleusercontent.com")),
+    pageCalls: () =>
+      fake.calls.filter(
+        (c) => c.rpcid === "" && new URL(c.request.url).hostname === "photos.google.com",
+      ),
+    helper: {
+      status: () => fake.status,
+      onStatus: () => undefined,
+      fetch: async (request, options = {}) => {
+        if (!sites.some((site) => site.test(request.url))) {
+          throw new HelperError("undeclared", `${request.url} is not in helper.sites`);
+        }
+        const { rpcid, payload } = decode(request);
+        fake.calls.push({ request, options: { ...options }, rpcid, payload });
+        if (failure !== null) {
+          const kind = failure;
+          failure = null;
+          throw new HelperError(kind);
+        }
+        return answer(request, route(request, rpcid, payload));
+      },
+      tab: async () => {
+        throw new Error("This plugin opens no tab.");
+      },
+      run: async () => {
+        throw new Error("This plugin runs no page code.");
+      },
+      screenshot: async () => {
+        throw new Error("This plugin takes no screenshot.");
+      },
+      pace: (site, pace) => void fake.paces.push({ site, pace }),
+      lookup: () => null,
+    },
+  };
+  return fake;
+}

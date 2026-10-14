@@ -1,95 +1,97 @@
 # prifly-ext-google-photos
 
-A prifly extension that gives sessions the photos the reader picks in Google
-Photos, through the [Picker API](https://developers.google.com/photos/picker).
-Since 2025-03-31 the Library API shows an app only what it created, so the
-reader chooses the photos in Google's own page and the plugin drives that
-session: create, open, poll, list, download, delete.
+A prifly extension that gives sessions the reader's own Google Photos library as tools. There is no
+public API for a whole library any more (since 2025-03-31 the Library API shows an app only what it
+created), so the plugin reads photos.google.com's internal API the way the web client does: through
+the prifly Helper (`api.helper.fetch`), in the reader's own signed-in browser, with its cookies.
+It has no launcher, chips or flags, and asks for no Google connection.
 
-It asks for one scope, `photospicker.mediaitems.readonly`, which reads only the
-items the reader picks.
+Ask any session "find my kitten photos from last summer and download the best three": it calls
+`photos_search`, looks at the thumbnails, and calls `photos_download` with the keys it chose. The
+files land in the session's scratchpad.
 
-## What it gives
+## The tools
 
-- **`mcp__prifly__photos_pick`**, a tool every session sees. It opens the
-  picker in the reader's browser and waits (up to the picker's own time-out,
-  about half an hour). It returns one line per saved file,
-  `path · WxH · taken 2026-09-14 · image/jpeg`, or `No photos were picked.`
-  when the picker times out or the reader closes it. While it waits, a chip
-  "Pick photos in your browser…" is on that session's banner, with "Open the
-  picker again" and "Cancel the pick".
+All of them run at once and read; none changes the library, except `photos_api` with an rpcid off
+its read-only list, which the reader confirms on a card first (`api.confirm`).
 
-  | Argument | Meaning |
-  |---|---|
-  | `dir` | Absolute folder to save into. Left out, the session's scratchpad. A `google-photos-<pick>/` folder is made in it. |
-  | `max` | Most photos the reader may pick, 1 to 2000, default 20. |
-  | `account` | Which Google account (its address), default the first with the scope. |
-  | `videos` | Download videos too (`=dv`); otherwise they are only listed. |
-  | `original` | Full-size originals (`=d`); otherwise JPEG scaled to fit 2048 px (`=w2048-h2048`). |
+| Tool | What it does |
+|---|---|
+| `photos_search` | Text search, as the search box does (`query`), optionally with a named `person` (put in front of the text) and a `from` / `to` day range (filtered by day taken). Returns media keys, dates, sizes, and saves a 256 px square thumbnail of each to `<scratchpad>/google-photos/thumbs/`. At most 3 pages. |
+| `photos_recent` | What was added since the last call, by upload time. The first call lists the most recently added and sets the cursor; the cursor is kept in `state.json` in the extension's folder. |
+| `photos_people` | The people and pets Google Photos grouped faces into, read from the `/people` page's server-rendered data. |
+| `photos_albums` | The albums (key, title, count, shared), or with `album` the items of one. |
+| `photos_download` | Items by key as files: originals (`=d`) by default, or resized to fit `size` px (`=w<size>-h<size>`); videos (`=dv`) only with `videos: true`. Into `<scratchpad>/google-photos/` unless `dir` is given. A key no tool listed is looked up once (`VrseUb`). |
+| `photos_api` | Any rpcid with a payload, answered raw. The rpcids known to only read (`READ_ONLY` in `rpc.ts`) run at once; any other is shown on a confirm card with its payload and sent only on Confirm. Cancel answers "Not done: you cancelled". |
 
-- **"From Google Photos…"** in the launcher. It starts a session at once, whose
-  first prompt says photos are being picked; when the reader has picked, their
-  paths are sent into the session (`api.prompt`). Those files are kept in the
-  extension's folder, `picks/<pick>/`, and picks older than 7 days are removed
-  when the extension starts.
+A signed-out browser (a redirect from the page, Google's sign-in page, a page without tokens, or a
+second 401) makes every tool answer: "Google Photos is not signed in in their browser (Chrome 154).
+Ask the reader to sign in to Google Photos at https://photos.google.com in that browser, then try
+again." An unpaired Helper is said the same way.
 
-With no connection holding the scope, the pick asks Google for it
-(`api.connections.signIn`) on the first Google connection, or connects an
-account if there is none. A grant Google ended ends the pick with
-"Google Photos needs you to sign in again: click Sign in again on … in Vault →
-Connections", and the pick is not retried. An HTTP error from the API comes back
-as its status and Google's own message. The Picker session is always deleted and
-the chip always cleared.
+The session instructions prifly adds to every session are in `prompt.md`: the library is read-only
+for the session, downloads go to the scratchpad, writes only through `photos_api` and only on the
+reader's confirm, and never loop over the whole library.
 
-## What it needs from prifly
+## How it talks to Google Photos
 
-- `api.connections.fetch` allowing `*.googleusercontent.com` for Google tokens:
-  the photos are downloaded from `lh3.googleusercontent.com`, and the token
-  never leaves the host.
-- `api.openUrl(url)` and `ctx.scratchpad` (`@prifly/extension-api` v0.2.0).
-  Both are used only where `api.features` has "open-url" and "tool-scratchpad".
-  Without `openUrl`, or when it answers `false`, the chip's link is the way in
-  (the chip says so, and so does the tool when nothing is picked). `scratchpad`
-  is read only when `dir` is not given, and it throws when prifly cannot find
-  the folder: without the feature, or on a throw, and without `dir`, the tool
-  refuses with a message.
+- The tokens come from the page's HTML, read once with one `GET https://photos.google.com/`:
+  `WIZ_global_data`'s `SNlM0e` (`at`), `FdrFJe` (`f.sid`) and `cfb2h` (`bl`). They are read again
+  after a 400 or 401.
+- Each call is `POST /_/PhotosUi/data/batchexecute?rpcids=…&f.sid=…&bl=…&rt=c` with
+  `f.req=[[[rpcid, JSON.stringify(payload), null, "generic"]]]&at=…`. The answer's `)]}'` prefix is
+  dropped, its length-prefixed chunks are read by bracket matching, and the `wrb.fr` entry's payload
+  string is parsed again.
+- Pace: every call to photos.google.com goes through one lane, at least 3 s apart and at most 120
+  an hour (`helper.pace`, and again in `pacer.ts`, which refuses the 121st call in an hour rather
+  than queueing it). Pictures from `*.googleusercontent.com` have their own lane, 1 s apart, 600 an
+  hour.
+- The status line in Settings → Extensions (`api.status`) says "Connected through Chrome 154 ·
+  ada@example.com", "Signed out: sign in to Google Photos in Chrome 154" or "Not connected: pair the
+  prifly Helper…". A change between connected and not shows at once; other changes at most every
+  15 minutes.
+
+The rpcids, payloads and answer shapes are in `docs/page-notes.md`. They come from Google Photos
+Toolkit and have **not yet been checked against a live page**; the notes list the live check to do.
 
 ## What is where
 
 | File | What it is |
 |---|---|
-| `prifly-extension.json` | The manifest: the Google connection and its one scope, and the launcher |
-| `index.ts` | What prifly imports: `activate` (registers the tool and the chip's actions, prunes old picks), `choices`, `launch`, `launched` |
-| `tool.ts` | The `photos_pick` tool: arguments, where the files go |
-| `pick.ts` | One pick end to end: account, session, browser, chip, poll, download, clean-up |
-| `picker.ts` | The Picker API over an injected `fetch`: create, poll (honours `pollInterval`, `timeoutIn`, `expireTime`), list, delete; the clock is injectable |
-| `account.ts` | Chooses the connection, asks for the scope, wraps `connections.fetch` |
-| `download.ts` | Size suffixes, file names (`<nn>-<name>.<ext>`), writing |
-| `waiting.ts` | The banner chip |
-| `launch.ts` | The launcher: its rows, the prompt, the pick that `launched` runs |
-| `store.ts` | Pruning `picks/` |
-| `runtime.ts` | What the module keeps while active; the injectable clock and ids |
-| `test/fake-api.ts` | The template's fake `api`, extended with the "open-url" and "tool-scratchpad" features (`openUrl` opens or refuses, a scratchpad getter that can throw), a prompt recorder and `act` for chip actions |
-| `test/fake-picker.ts` | A fake Google (photospicker and lh3) and a fake clock |
-| `test/rig.ts` | Activates the extension against the fakes in a temp folder |
-| `test/*.test.ts` | Tests of the Picker client, the tool and the launcher |
+| `prifly-extension.json` | The manifest: `helper.sites` (photos.google.com and the picture hosts) and `prompt` |
+| `prompt.md` | The session instructions |
+| `index.ts` | What prifly imports: `activate` |
+| `tools.ts` | The six tools' names, descriptions and schemas |
+| `tools-read.ts` | `photos_search`, `photos_recent`, `photos_people`, `photos_albums` |
+| `tools-write.ts` | `photos_download` and `photos_api` (with its confirm) |
+| `photos.ts` | Tokens, one paced call at a time, sign-in detection, the items the tools have listed |
+| `batchexecute.ts` | The request and answer framing |
+| `page.ts` | Reading the page HTML: tokens, `AF_initDataCallback`, `AF_dataServiceRequests` |
+| `parse.ts` | Items, pages, albums, item info, people |
+| `rpc.ts` | The rpcids, their payloads, the read-only allowlist and the known writes |
+| `helper.ts` | The only module that touches `api.helper` |
+| `pacer.ts` | The plugin's own pace |
+| `status.ts` | The status line |
+| `files.ts` | Size suffixes, file names, writing pictures |
+| `state.ts` | `state.json`: `photos_recent`'s cursor |
+| `args.ts` | Tool arguments and where files go |
+| `test/` | Fakes of `api` and `api.helper`, and tests of the framing, parsing, tools, sign-in, pacing and manifest |
 
 ## Checks
 
-`bun test`, `bun run typecheck` and `bun run check` (biome: 500 lines per
-file, 120 per function, cognitive complexity 15, no `any`, no `!`).
+`bun test`, `bun run typecheck` and `bun run check` (biome: 500 lines per file, 120 per function,
+cognitive complexity 15, no `any`, no `!`).
 
 ## Try it in prifly
 
-Link the folder into the extensions folder and enable it in the Extensions
-dialog; a linked extension is your own checkout, never updated by prifly.
+It needs `@prifly/extension-api` v0.6.0 (`api.confirm`, `api.status`), the prifly Helper installed
+and paired (Settings → Browser Helper), and Google Photos signed in in that browser. Link the folder
+into the extensions folder and enable it in the Extensions dialog; a linked extension is your own
+checkout, never updated by prifly.
 
 ```sh
 ln -s ~/src/prifly-ext-google-photos ~/.local/share/prifly/extensions/google-photos
 ```
-
-Then call `photos_pick` from a session, or choose "From Google Photos…" in the
-launcher. The first pick shows Google's consent screen for the one scope.
 
 `bun.lock` is committed: prifly installs a cloned extension with
 `bun install --frozen-lockfile --production --ignore-scripts`.

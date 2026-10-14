@@ -1,0 +1,81 @@
+/**
+ * The rpcids the plugin calls and their payloads, and which rpcids `photos_api` may send without
+ * asking. All taken from Google Photos Toolkit and unverified live: see docs/page-notes.md.
+ */
+
+export const RPC = {
+  /** Search by text, and the "recently added" view: `EzkLib`. */
+  search: "EzkLib",
+  /** The library by date taken: `lcxiM`. */
+  library: "lcxiM",
+  albums: "Z5xsfc",
+  albumItems: "snAcKc",
+  itemInfo: "VrseUb",
+} as const;
+
+export const PAGE_SIZE = 50;
+
+export function searchPayload(query: string, pageId: string | null): unknown {
+  return [query, null, pageId];
+}
+
+/** The items most recently uploaded, newest first. */
+export function recentPayload(pageId: string | null): unknown {
+  return ["", [[4, "ra", 0, 0]], pageId];
+}
+
+export function albumsPayload(pageId: string | null): unknown {
+  return [pageId, null, null, null, 1, null, null, PAGE_SIZE, [2], 5];
+}
+
+export function albumItemsPayload(album: string, pageId: string | null, authKey: string): unknown {
+  return [album, pageId, null, authKey === "" ? null : authKey];
+}
+
+export function itemInfoPayload(key: string): unknown {
+  return [key, null, null, null, null];
+}
+
+/**
+ * The rpcids known to only read, which `photos_api` sends at once. Anything else may change the
+ * library and is confirmed by the reader first.
+ */
+export const READ_ONLY: Readonly<Record<string, string>> = {
+  EzkLib: "search / recently added / favourites",
+  lcxiM: "library by date taken",
+  Z5xsfc: "albums",
+  snAcKc: "an album's items",
+  VrseUb: "one item's info and download URL",
+  fDcn4b: "one item's extended info (file name, size)",
+  EWgK9e: "several items' info",
+  EzwWhf: "storage quota",
+  F2A0H: "shared links",
+  zy0IHe: "trash (list)",
+  e9T5je: "partner-shared items (list)",
+};
+
+/** The writes Google Photos Toolkit names, to say on the confirm card what a call would do. */
+export const KNOWN_WRITES: Readonly<Record<string, string>> = {
+  XwAOJf: "move items to the trash, or restore them",
+  ycV3Nd: "remove items from an album",
+  OXvT9d: "create an album",
+  E1Cajb: "add items to an album",
+  laUYf: "add items to a shared album",
+  QD9nKf: "reorder an album",
+  Ftfh0: "set or clear favourite",
+  w7TP3c: "archive or unarchive",
+  StLnCe: "move items to the locked folder",
+  Pp2Xxe: "take items out of the locked folder",
+  pLFTfd: "make a download link",
+  yCLA7: "make a download token",
+  dnv2s: "check a download token",
+  LjmOue: "remove items from a shared album",
+  V8RKJ: "save shared items to the library",
+  Es7fke: "save partner-shared items to the library",
+  EtUHOe: "set or delete an item's location",
+  DaSgWe: "change items' dates",
+  AQNOFd: "change an item's description",
+  swbisb: "match items by file hash",
+};
+
+export const isReadOnly = (rpcid: string): boolean => Object.hasOwn(READ_ONLY, rpcid);

@@ -1,0 +1,115 @@
+import { describe, expect, test } from "bun:test";
+import { dataRequests, initData, isSignInPage, readTokens } from "../page";
+import { parseAlbums, parseItem, parseItemInfo, parsePage, parsePeople } from "../parse";
+import { rawItem, SIGNED_IN_HTML, TOKENS } from "./fake-helper";
+
+describe("the page", () => {
+  test("tokens come from WIZ_global_data", () => {
+    expect(readTokens(SIGNED_IN_HTML)).toEqual({
+      at: TOKENS.at,
+      fsid: TOKENS.fsid,
+      bl: TOKENS.bl,
+      path: "/_/PhotosUi/",
+      rapt: "",
+      account: "ada@example.com",
+    });
+  });
+
+  test("JSON escapes in a token are undone; a missing path falls back", () => {
+    const html = '{"SNlM0e":"a\\u003db","FdrFJe":"1","cfb2h":"bl"}';
+    expect(readTokens(html)).toMatchObject({ at: "a=b", path: "/_/PhotosUi/" });
+  });
+
+  test("a page without the at token has no tokens", () => {
+    expect(readTokens('<html>{"FdrFJe":"1","cfb2h":"bl"}</html>')).toBeNull();
+  });
+
+  test("the sign-in page is recognised", () => {
+    expect(isSignInPage("https://accounts.google.com/v3/signin/identifier", "")).toBe(true);
+    expect(isSignInPage("https://photos.google.com/", '<a href="/ServiceLogin">')).toBe(true);
+    expect(isSignInPage("https://photos.google.com/", SIGNED_IN_HTML)).toBe(false);
+  });
+
+  test("AF_initDataCallback data and AF_dataServiceRequests are read by key", () => {
+    const html = `<script>var AF_dataServiceRequests = {'ds:0' : {id:'abc12',request:[null,"x]"]},'ds:1' : {id:'Pe0pl',request:[1]}};</script>
+<script class="ds:1">AF_initDataCallback({key: 'ds:1', hash: '2', data:[["k1",["https://lh3.googleusercontent.com/f"]]], sideChannel: {}});</script>
+<script>AF_initDataCallback({key: 'ds:0', hash: '1', data:[1,"]"], sideChannel: {}});</script>`;
+    expect(initData(html)).toEqual(
+      new Map<string, unknown>([
+        ["ds:1", [["k1", ["https://lh3.googleusercontent.com/f"]]]],
+        ["ds:0", [1, "]"]],
+      ]),
+    );
+    expect(dataRequests(html)).toEqual(
+      new Map([
+        ["ds:0", { rpcid: "abc12", request: [null, "x]"] }],
+        ["ds:1", { rpcid: "Pe0pl", request: [1] }],
+      ]),
+    );
+  });
+});
+
+describe("parsing", () => {
+  test("an item: key, base URL, size, taken, uploaded, video", () => {
+    const photo = parseItem(rawItem("AF1QipKey00000000001", { taken: 1000, uploaded: 2000 }));
+    expect(photo).toEqual({
+      key: "AF1QipKey00000000001",
+      baseUrl: "https://lh3.googleusercontent.com/pw/AF1QipKey00000000001",
+      width: 4032,
+      height: 3024,
+      takenMs: 1000,
+      uploadedMs: 2000,
+      video: false,
+    });
+    expect(parseItem(rawItem("AF1QipKey00000000002", { video: true }))?.video).toBe(true);
+    expect(parseItem(["no-url", []])).toBeNull();
+  });
+
+  test("a page keeps the readable items and the next page id", () => {
+    const page = parsePage([[rawItem("a1"), ["broken"], rawItem("a2")], "next-1", "123"]);
+    expect(page.items.map((item) => item.key)).toEqual(["a1", "a2"]);
+    expect(page.next).toBe("next-1");
+    expect(parsePage([[], null]).next).toBeNull();
+  });
+
+  test("albums: key, title, count, shared, auth key", () => {
+    const album = [
+      "alb1",
+      ["https://lh3/cover"],
+      null,
+      null,
+      null,
+      null,
+      ["actor"],
+      {
+        "72930366": [null, "Summer", [], 42, true, "auth-1"],
+      },
+    ];
+    expect(parseAlbums([[album], "more"])).toEqual({
+      albums: [{ key: "alb1", title: "Summer", count: 42, shared: true, authKey: "auth-1" }],
+      next: "more",
+    });
+  });
+
+  test("item info: the item and its download URLs", () => {
+    const info = [rawItem("k9"), "https://dl", null, null, null, null, null, "https://orig"];
+    expect(parseItemInfo(info)).toMatchObject({
+      item: { key: "k9" },
+      downloadUrl: "https://dl",
+      originalUrl: "https://orig",
+    });
+  });
+
+  test("people: arrays with a key and a face URL, named by their first short text", () => {
+    const anna = ["AF1QipPersonAnna000001", ["https://lh3.googleusercontent.com/face1", 1], "Anna"];
+    const unnamed = ["AF1QipPersonNoName0002", "https://lh3.googleusercontent.com/face2"];
+    const block = [
+      [anna, unnamed, anna],
+      ["short", "https://lh3.googleusercontent.com/x"],
+    ];
+    expect(parsePeople([block])).toEqual([
+      { key: anna[0] as string, name: "Anna", face: "https://lh3.googleusercontent.com/face1" },
+      { key: unnamed[0] as string, name: "", face: "https://lh3.googleusercontent.com/face2" },
+    ]);
+  });
+});

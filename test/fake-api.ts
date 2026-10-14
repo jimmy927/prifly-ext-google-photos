@@ -1,278 +1,106 @@
 /**
- * A fake of prifly's `api`, for an extension's own tests: everything it is
- * asked to show, log or register is kept to look at, and `api.connections`
- * runs against a fake token endpoint and a fake provider instead of a real
- * account. Copy it into a plugin's `test/` as it is; nothing in it is
- * specific to the template.
- *
- *     const fake = fakeApi({ connections: fakeConnections({ accounts: [ACCOUNT], provider }) });
- *     activate(fake.api);
- *     expect(await fake.callTool("my_tool", {})).toBe("…");
+ * A fake of prifly's `api` for this extension's tests: what it registers, logs, confirms and puts on
+ * its status line is kept to look at, and the Helper is the one the test gives it.
  */
 
 import type {
-  Decoration,
+  ConfirmSpec,
   ExtensionApi,
-  ExtensionConnection,
-  ExtensionConnectionsApi,
-  ExtensionFetchOptions,
-  ExtensionNeedsSignIn,
-  ExtensionPickAnswer,
+  ExtensionHelperApi,
   ExtensionTool,
-  ExtensionToolContext,
-  LauncherFlag,
-  SettingValues,
 } from "@prifly/extension-api";
 
-/** A connected account the fake knows, with the scopes it was granted. */
-export type FakeAccount = { id: string; provider: string; account: string; scopes: string[] };
-
-/** The provider's API: what a request with a live token gets back. */
-export type FakeProvider = (request: Request) => Response | Promise<Response>;
-
-/**
- * prifly's side of a grant: which access token each connection gets, and
- * which grants the provider ended. `revoke` makes `fetch` and `token` answer
- * `needsSignIn`, as a revoked or expired grant does; `signIn` revives it.
- */
-export class FakeTokenEndpoint {
-  private readonly issuedCount = new Map<string, number>();
-  private readonly ended = new Set<string>();
-
-  /** A fresh token for the connection, or null when its grant ended. */
-  issue(connection: string): string | null {
-    if (this.ended.has(connection)) return null;
-    const count = (this.issuedCount.get(connection) ?? 0) + 1;
-    this.issuedCount.set(connection, count);
-    return `token-${connection}-${count}`;
-  }
-
-  revoke(connection: string): void {
-    this.ended.add(connection);
-  }
-
-  revive(connection: string): void {
-    this.ended.delete(connection);
-  }
-
-  isEnded(connection: string): boolean {
-    return this.ended.has(connection);
-  }
-
-  /** How many tokens the connection was given. */
-  issued(connection: string): number {
-    return this.issuedCount.get(connection) ?? 0;
-  }
-}
-
-export type FakeConnections = {
-  connections: ExtensionConnectionsApi;
-  endpoint: FakeTokenEndpoint;
-  accounts: FakeAccount[];
-  /** Every request `fetch` sent to the provider, its `Authorization` header set. */
-  requests: Request[];
-};
-
-const NO_PROVIDER: FakeProvider = () => new Response("no fake provider", { status: 404 });
-
-/**
- * `api.connections` over fake accounts. `provider` answers what `fetch`
- * sends; `scopes` is what the manifest lets `signIn` ask for, by provider
- * (left out, anything). `signIn` with no `connection` connects a new
- * account `<provider>-<n>@example.com`.
- */
-export function fakeConnections(
-  options: {
-    accounts?: FakeAccount[];
-    provider?: FakeProvider;
-    scopes?: Record<string, string[]>;
-  } = {},
-): FakeConnections {
-  const accounts = [...(options.accounts ?? [])];
-  const endpoint = new FakeTokenEndpoint();
-  const requests: Request[] = [];
-  const provider = options.provider ?? NO_PROVIDER;
-
-  const find = (id: string): FakeAccount => {
-    const account = accounts.find((each) => each.id === id);
-    if (account === undefined) throw new Error(`No connection ${id}`);
-    return account;
-  };
-  const needsSignIn = (account: FakeAccount): ExtensionNeedsSignIn => ({
-    needsSignIn: { connection: account.id, provider: account.provider, account: account.account },
-  });
-  const view = (account: FakeAccount): ExtensionConnection => ({
-    id: account.id,
-    provider: account.provider,
-    account: account.account,
-    client: "prifly",
-    scopes: [...account.scopes],
-    state: endpoint.isEnded(account.id) ? "needs-sign-in" : "ok",
-  });
-
-  const connections: ExtensionConnectionsApi = {
-    list: (wanted) =>
-      accounts.filter((each) => wanted === undefined || each.provider === wanted).map(view),
-    async fetch(id, request, fetchOptions?: ExtensionFetchOptions) {
-      const account = find(id);
-      const token = endpoint.issue(id);
-      if (token === null) return needsSignIn(account);
-      // Two calls: Bun types a string and a Request as separate overloads of the constructor.
-      // The method, body and signal in `fetchOptions` are sent, as the host's fetch sends them.
-      const sent =
-        typeof request === "string"
-          ? new Request(request, fetchOptions)
-          : new Request(request, fetchOptions);
-      sent.headers.set("Authorization", `Bearer ${token}`);
-      requests.push(sent);
-      return await provider(new Request(sent));
-    },
-    async token(id) {
-      const account = find(id);
-      const token = endpoint.issue(id);
-      return token === null ? needsSignIn(account) : { token };
-    },
-    async signIn(providerName, scopes, signInOptions) {
-      const allowed = options.scopes?.[providerName];
-      const refused = scopes.filter((scope) => allowed !== undefined && !allowed.includes(scope));
-      if (refused.length > 0) {
-        return { ok: false, message: `Not in the manifest: ${refused.join(", ")}` };
-      }
-      const existing = signInOptions?.connection;
-      if (existing !== undefined) {
-        const account = find(existing);
-        account.scopes = [...new Set([...account.scopes, ...scopes])];
-        endpoint.revive(existing);
-        return { ok: true, connection: account.id, account: account.account };
-      }
-      const account: FakeAccount = {
-        id: `${providerName}-${accounts.length + 1}`,
-        provider: providerName,
-        account: `${providerName}-${accounts.length + 1}@example.com`,
-        scopes: [...scopes],
-      };
-      accounts.push(account);
-      return { ok: true, connection: account.id, account: account.account };
-    },
-  };
-  return { connections, endpoint, accounts, requests };
-}
-
-/** What the extension did with the fake api, to look at in a test. */
 export type FakeApi = {
   api: ExtensionApi;
-  /** The tools of the last `tools.register`. */
   tools: () => ExtensionTool[];
-  /** Calls one registered tool the way a session would; the pick card answers `pick`. */
-  callTool: (
-    name: string,
-    args: Record<string, unknown>,
-    pick?: ExtensionPickAnswer,
-    call?: { signal?: AbortSignal; session?: string },
-  ) => Promise<string>;
-  /** The urls `api.openUrl` was given (only on a fake made with `openUrl: true`). */
-  opened: string[];
-  /** What `api.prompt` sent into which session. */
-  prompts: { session: string; text: string }[];
-  /** The reader choosing a chip's action: calls the handler given to `api.onAction`. */
-  act: (key: string, action: string) => Promise<string>;
-  shown: { bySession: Record<string, Decoration[]>; statusBar: Decoration[] }[];
-  flags: Map<string, LauncherFlag | null>;
-  notices: { text: string; tone: string | undefined; session: string | undefined }[];
+  /** Calls a registered tool the way a session would. */
+  callTool: (name: string, args: Record<string, unknown>) => Promise<string>;
   logs: { event: string; fields: Record<string, unknown> | undefined }[];
+  statuses: string[];
+  confirms: ConfirmSpec[];
+  /** What the next confirm cards answer. */
+  confirmAnswer: { value: boolean };
 };
 
-/** A fake `api`; parts left out of `options` are prifly's quiet defaults. */
 export function fakeApi(
   options: {
-    connections?: ExtensionConnectionsApi;
-    settings?: SettingValues;
-    folder?: string;
-    /**
-     * "open-url" is in `features` and `openUrl` records the url and answers true ("opens") or
-     * false ("refuses"); left out, the feature is absent (`openUrl` then must not be called).
-     */
-    openUrl?: "opens" | "refuses";
-    /**
-     * "tool-scratchpad" is in `features` and the context's `scratchpad` is this folder, or throws
-     * for "throws"; left out, the feature is absent.
-     */
-    scratchpad?: string;
-  } = {},
+    folder: string;
+    scratchpad?: string | null;
+    helper?: ExtensionHelperApi;
+    confirm?: boolean;
+    status?: boolean;
+  } = { folder: process.cwd() },
 ): FakeApi {
   let tools: ExtensionTool[] = [];
-  let handler: Parameters<ExtensionApi["onAction"]>[0] | undefined;
-  const fake: Omit<FakeApi, "api" | "tools" | "callTool" | "act"> = {
-    opened: [],
-    prompts: [],
-    shown: [],
-    flags: new Map(),
-    notices: [],
+  const fake: Omit<FakeApi, "api" | "tools" | "callTool"> = {
     logs: [],
+    statuses: [],
+    confirms: [],
+    confirmAnswer: { value: true },
   };
+  const features = ["helper", "tool-scratchpad"];
+  if (options.confirm !== false) features.push("confirm");
+  if (options.status !== false) features.push("status");
   const api: ExtensionApi = {
-    features: [
-      "settings",
-      "start-session",
-      "session-lookup",
-      ...(options.openUrl === undefined ? [] : ["open-url"]),
-      ...(options.scratchpad === undefined ? [] : ["tool-scratchpad"]),
-    ],
-    ...(options.settings === undefined ? {} : { settings: options.settings }),
-    ...(options.connections === undefined ? {} : { connections: options.connections }),
+    features,
+    ...(options.helper === undefined ? {} : { helper: options.helper }),
     tools: {
       register: (given) => {
         tools = given;
       },
     },
-    show: (bySession, statusBar) => void fake.shown.push({ bySession, statusBar }),
+    show: () => {
+      throw new Error("This plugin shows no chips.");
+    },
     snoozeOptions: () => undefined,
-    flag: (launchId, flag) => void fake.flags.set(launchId, flag),
-    notify: (text, notifyOptions) =>
-      void fake.notices.push({ text, tone: notifyOptions?.tone, session: notifyOptions?.session }),
+    flag: () => {
+      throw new Error("This plugin sets no launcher flag.");
+    },
+    notify: () => undefined,
     machines: { report: () => undefined },
-    onAction: (given) => {
-      handler = given;
+    onAction: () => {
+      throw new Error("This plugin has no actions.");
     },
     sessions: () => [],
     session: () => null,
     log: (event, fields) => void fake.logs.push({ event, fields }),
-    folder: options.folder ?? process.cwd(),
+    folder: options.folder,
     paths: [],
     cloud: { sessions: async () => [], transcript: async () => [] },
     accounts: () => [],
-    prompt: async (session, text) => {
-      fake.prompts.push({ session, text });
-      return { delivered: true };
-    },
+    prompt: async () => ({ delivered: true }),
     start: async () => ({ started: false, reason: "A fake api starts no session." }),
     snooze: () => undefined,
     dialog: async () => null,
-    openUrl: async (url) => {
-      fake.opened.push(url);
-      return options.openUrl === "opens";
+    openUrl: async () => {
+      throw new Error("This plugin opens no URL.");
     },
+    ...(options.confirm === false
+      ? {}
+      : {
+          confirm: async (spec: ConfirmSpec) => {
+            fake.confirms.push(spec);
+            return fake.confirmAnswer.value;
+          },
+        }),
+    ...(options.status === false
+      ? {}
+      : { status: (text: string) => void fake.statuses.push(text) }),
   };
-  const callTool: FakeApi["callTool"] = (name, args, pick = null, call = {}) => {
+  const scratch = options.scratchpad === undefined ? options.folder : options.scratchpad;
+  const callTool: FakeApi["callTool"] = (name, args) => {
     const tool = tools.find((each) => each.name === name);
     if (tool === undefined) throw new Error(`No tool ${name} registered`);
-    const ctx: ExtensionToolContext = {
-      session: call.session ?? "fake-session",
-      pick: async () => pick,
-      signal: call.signal ?? new AbortController().signal,
-      // Like prifly's: a getter that throws when the folder cannot be found.
+    const ctx = {
+      session: "fake-session",
+      pick: async () => null,
+      signal: new AbortController().signal,
       get scratchpad(): string {
-        if (options.scratchpad === undefined || options.scratchpad === "throws") {
-          throw new Error("prifly cannot find the session's scratchpad");
-        }
-        return options.scratchpad;
+        if (scratch === null) throw new Error("No scratchpad");
+        return scratch;
       },
     };
     return tool.call(args, ctx);
   };
-  const act: FakeApi["act"] = async (key, action) => {
-    if (handler === undefined) throw new Error("No onAction handler registered");
-    return await handler(key, action);
-  };
-  return { api, tools: () => tools, callTool, act, ...fake };
+  return { api, tools: () => tools, callTool, ...fake };
 }

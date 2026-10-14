@@ -1,22 +1,16 @@
 {
   "id": "google-photos",
   "name": "Google Photos",
-  "description": "Pick photos in Google Photos' own picker and get them as files in a session.",
-  "version": "0.1.0",
+  "description": "Your Google Photos as tools for sessions: search by text, person and date, see what is new, list people and albums, and download originals or resized copies. Read through your own signed-in browser and the prifly Helper, with the requests photos.google.com's web client sends.",
+  "version": "0.2.0",
   "main": "index.ts",
-  "connections": [
-    {
-      "provider": "google",
-      "scopes": ["https://www.googleapis.com/auth/photospicker.mediaitems.readonly"],
-      "why": "Reads only the photos you pick in Google Photos' own picker."
-    }
-  ],
-  "launch": [
-    {
-      "id": "pick",
-      "label": "From Google Photos…",
-      "icon": "google-photos",
-      "description": "Pick photos in your browser; the session starts and receives their paths"
-    }
-  ]
+  "prompt": "prompt.md",
+  "helper": {
+    "sites": [
+      "https://photos.google.com/*",
+      "https://lh3.googleusercontent.com/*",
+      "https://video-downloads.googleusercontent.com/*"
+    ],
+    "why": "Reads your Google Photos library and downloads the items a session asks for, in your own signed-in browser. Nothing in your library changes unless you confirm it on a card."
+  }
 }

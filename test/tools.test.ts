@@ -1,0 +1,269 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { PICTURE, rawItem } from "./fake-helper";
+import { type Rig, rig } from "./rig";
+
+let world: Rig | null = null;
+afterEach(async () => {
+  await world?.stop();
+  world = null;
+});
+
+const KITTEN = "AF1QipKitten000000001";
+const KITTEN2 = "AF1QipKitten000000002";
+const OLD = "AF1QipKittenOld000003";
+const CLIP = "AF1QipKittenClip00004";
+
+async function searchWorld(): Promise<Rig> {
+  const w = await rig();
+  w.helper.rpcs["EzkLib"] = (payload) => {
+    const [query, , pageId] = payload as [string, null, string | null];
+    if (query === "") return [[], null];
+    if (pageId === null) {
+      return [
+        [
+          rawItem(KITTEN, { taken: Date.UTC(2025, 6, 1) }),
+          rawItem(OLD, { taken: Date.UTC(2019, 0, 1) }),
+        ],
+        "page-2",
+      ];
+    }
+    return [[rawItem(KITTEN2, { taken: Date.UTC(2025, 7, 20) })], null];
+  };
+  world = w;
+  return w;
+}
+
+describe("photos_search", () => {
+  test("sends the query, lists keys and dates, and saves small thumbnails", async () => {
+    const w = await searchWorld();
+    const answer = await w.fake.callTool("photos_search", { query: "kittens", limit: 3 });
+    const sent = w.helper.rpcCalls("EzkLib");
+    expect(sent.map((call) => call.payload)).toEqual([
+      ["kittens", null, null],
+      ["kittens", null, "page-2"],
+    ]);
+    expect(new URL(sent[0]?.request.url ?? "").searchParams.get("source-path")).toBe(
+      "/search/kittens",
+    );
+    expect(answer).toContain('3 items for "kittens"');
+    expect(answer).toContain(
+      `- ${KITTEN} | taken 2025-07-01 00:00 | 4032x3024 | photo | thumbnail `,
+    );
+    const thumbs = w.helper.pictureCalls().map((call) => call.request.url);
+    expect(thumbs).toContain(`https://lh3.googleusercontent.com/pw/${KITTEN}=w256-h256-c`);
+    const path = join(w.scratch, "google-photos", "thumbs", `2025-07-01-${KITTEN.slice(-10)}.jpg`);
+    expect(readFileSync(path).toString("base64")).toBe(PICTURE);
+    expect(answer).toContain(path);
+  });
+
+  test("person goes in front of the text, and the date range filters by day taken", async () => {
+    const w = await searchWorld();
+    const answer = await w.fake.callTool("photos_search", {
+      query: "kittens",
+      person: "Anna",
+      from: "2025-06-01",
+      to: "2025-08-31",
+      thumbnails: false,
+    });
+    expect(w.helper.rpcCalls("EzkLib")[0]?.payload).toEqual(["Anna kittens", null, null]);
+    expect(answer).toContain(KITTEN);
+    expect(answer).toContain(KITTEN2);
+    expect(answer).not.toContain(OLD);
+    expect(w.helper.pictureCalls()).toHaveLength(0);
+  });
+
+  test("reads at most three pages", async () => {
+    const w = await rig();
+    world = w;
+    w.helper.rpcs["EzkLib"] = () => [[rawItem(OLD, { taken: Date.UTC(2019, 0, 1) })], "again"];
+    const answer = await w.fake.callTool("photos_search", { query: "x", from: "2025-01-01" });
+    expect(w.helper.rpcCalls("EzkLib")).toHaveLength(3);
+    expect(answer).toContain("Nothing found");
+  });
+
+  test("a bad day is refused before anything is sent", async () => {
+    const w = await searchWorld();
+    await expect(
+      w.fake.callTool("photos_search", { query: "kittens", from: "summer" }),
+    ).rejects.toThrow("YYYY-MM-DD");
+    expect(w.helper.calls).toHaveLength(0);
+  });
+});
+
+describe("photos_recent", () => {
+  test("first call lists the newest, later calls only what was uploaded since; the cursor is kept", async () => {
+    const w = await rig();
+    world = w;
+    let uploads = [rawItem("r2", { uploaded: 2000 }), rawItem("r1", { uploaded: 1000 })];
+    w.helper.rpcs["EzkLib"] = () => [uploads, "more"];
+    const first = await w.fake.callTool("photos_recent", {});
+    expect(w.helper.rpcCalls("EzkLib")[0]?.payload).toEqual(["", [[4, "ra", 0, 0]], null]);
+    expect(first).toContain("First look");
+    expect(first).toContain("- r2 |");
+    const saved = JSON.parse(readFileSync(join(w.folder, "state.json"), "utf8"));
+    expect(saved).toEqual({ recentCursorMs: 2000 });
+
+    uploads = [rawItem("r3", { uploaded: 3000 }), ...uploads];
+    const second = await w.fake.callTool("photos_recent", {});
+    expect(second).toContain("1 item added since the last look");
+    expect(second).toContain("- r3 |");
+    expect(second).not.toContain("- r2 |");
+    expect(w.helper.rpcCalls("EzkLib")).toHaveLength(2);
+
+    expect(await w.fake.callTool("photos_recent", {})).toBe(
+      "Nothing new in Google Photos since the last look.",
+    );
+  });
+});
+
+describe("photos_albums", () => {
+  test("lists albums, then an album's items with its auth key", async () => {
+    const w = await rig();
+    world = w;
+    const extras = { "72930366": [null, "Cats", [], 2, true, "auth-9"] };
+    w.helper.rpcs["Z5xsfc"] = () => [[["alb1", ["https://x"], extras]], null];
+    w.helper.rpcs["snAcKc"] = () => [null, [rawItem(KITTEN)], null, ["alb1", "Cats"]];
+    const list = await w.fake.callTool("photos_albums", {});
+    expect(list).toContain("- alb1 | Cats | 2 items | shared");
+    const items = await w.fake.callTool("photos_albums", { album: "alb1" });
+    expect(w.helper.rpcCalls("snAcKc")[0]?.payload).toEqual(["alb1", null, null, "auth-9"]);
+    expect(items).toContain(`1 items in "Cats"`);
+    expect(items).toContain(KITTEN);
+  });
+});
+
+describe("photos_people", () => {
+  test("reads the people page and names the rpcids behind its data", async () => {
+    const w = await rig();
+    world = w;
+    w.helper.pages["/people"] = {
+      status: 200,
+      body: `<script>var AF_dataServiceRequests = {'ds:0' : {id:'Pe0pl',request:[]}};</script><script>AF_initDataCallback({key: 'ds:0', hash: '1', data:[[["AF1QipPersonAnna000001",["https://lh3.googleusercontent.com/f"],"Anna"]]], sideChannel: {}});</script>`,
+    };
+    const answer = await w.fake.callTool("photos_people", {});
+    expect(answer).toContain("- AF1QipPersonAnna000001 | Anna");
+    expect(answer).toContain("rpcids Pe0pl");
+  });
+
+  test("a redirect of the people page, the home page signed in, is not a sign-in", async () => {
+    const w = await rig();
+    world = w;
+    w.helper.pages["/people"] = { status: 302, body: "" };
+    const answer = await w.fake.callTool("photos_people", {});
+    expect(answer).toContain("redirected /people elsewhere");
+    expect(answer).not.toContain("sign in");
+    expect(w.helper.pageCalls().map((call) => new URL(call.request.url).pathname)).toEqual([
+      "/",
+      "/people",
+    ]);
+  });
+});
+
+describe("photos_download", () => {
+  test("originals take =d, resized =w…-h…, into the scratchpad's google-photos/", async () => {
+    const w = await searchWorld();
+    await w.fake.callTool("photos_search", { query: "kittens", thumbnails: false });
+    w.helper.pictureReplies.push({
+      status: 200,
+      headers: {
+        "content-type": "image/jpeg",
+        "content-disposition": 'inline;filename="IMG_1.JPG"',
+      },
+      bodyBase64: PICTURE,
+    });
+    const original = await w.fake.callTool("photos_download", { ids: [KITTEN] });
+    const resized = await w.fake.callTool("photos_download", { ids: [KITTEN2], size: 1600 });
+    const urls = w.helper.pictureCalls().map((call) => call.request.url);
+    expect(urls).toEqual([
+      `https://lh3.googleusercontent.com/pw/${KITTEN}=d`,
+      `https://lh3.googleusercontent.com/pw/${KITTEN2}=w1600-h1600`,
+    ]);
+    const dir = join(w.scratch, "google-photos");
+    expect(original).toContain(join(dir, "2025-07-01-IMG_1.jpg"));
+    expect(resized).toContain(join(dir, `2025-08-20-${KITTEN2.slice(-10)}.jpg`));
+    expect(existsSync(join(dir, "2025-07-01-IMG_1.jpg"))).toBe(true);
+    expect(w.helper.rpcCalls("VrseUb")).toHaveLength(0);
+  });
+
+  test("an unknown key is looked up once; a video is skipped unless asked", async () => {
+    const w = await rig();
+    world = w;
+    w.helper.rpcs["VrseUb"] = (payload) => {
+      const key = (payload as string[])[0] ?? "";
+      return [rawItem(key, { video: key === CLIP }), "https://dl"];
+    };
+    const answer = await w.fake.callTool("photos_download", { ids: [KITTEN, CLIP], dir: w.folder });
+    expect(w.helper.rpcCalls("VrseUb").map((call) => call.payload)).toEqual([
+      [KITTEN, null, null, null, null],
+      [CLIP, null, null, null, null],
+    ]);
+    expect(answer).toContain(`- ${CLIP} | video, not downloaded`);
+    await w.fake.callTool("photos_download", { ids: [CLIP], dir: w.folder, videos: true });
+    expect(
+      w.helper
+        .pictureCalls()
+        .map((call) => call.request.url)
+        .at(-1),
+    ).toBe(`https://lh3.googleusercontent.com/pw/${CLIP}=dv`);
+  });
+
+  test("without a scratchpad or dir it says so", async () => {
+    const w = await rig({ scratchpad: false });
+    world = w;
+    await expect(w.fake.callTool("photos_download", { ids: [KITTEN] })).rejects.toThrow(
+      "pass `dir`",
+    );
+  });
+});
+
+describe("photos_api", () => {
+  test("a read-only rpcid runs at once and returns the raw answer", async () => {
+    const w = await rig();
+    world = w;
+    w.helper.rpcs["EzwWhf"] = () => [null, null, null, null, null, null, [10, 20]];
+    const answer = await w.fake.callTool("photos_api", { rpcid: "EzwWhf", payload: [] });
+    expect(answer).toContain("EzwWhf (read-only: storage quota) answered:");
+    expect(answer).toContain("[10,20]");
+    expect(w.fake.confirms).toHaveLength(0);
+  });
+
+  test("any other rpcid is confirmed first; cancel sends nothing", async () => {
+    const w = await rig();
+    world = w;
+    w.fake.confirmAnswer.value = false;
+    const answer = await w.fake.callTool("photos_api", {
+      rpcid: "XwAOJf",
+      payload: [null, 1, ["dedup-1"], 3],
+    });
+    expect(answer).toBe("Not done: you cancelled. Nothing was sent to Google Photos.");
+    expect(w.fake.confirms[0]?.summary).toContain("move items to the trash");
+    expect(w.fake.confirms[0]?.details).toContain('"dedup-1"');
+    expect(w.helper.rpcCalls()).toHaveLength(0);
+  });
+
+  test("a confirmed write is sent once, never retried by the Helper", async () => {
+    const w = await rig();
+    world = w;
+    w.helper.rpcs["OXvT9d"] = () => ["new-album"];
+    const answer = await w.fake.callTool("photos_api", {
+      rpcid: "OXvT9d",
+      payload: '["Test", null, 2]',
+    });
+    expect(w.fake.confirms).toHaveLength(1);
+    expect(answer).toContain("confirmed by the reader");
+    const sent = w.helper.rpcCalls("OXvT9d");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.payload).toEqual(["Test", null, 2]);
+    expect(sent[0]?.options["retry"]).toBe("never");
+  });
+
+  test("without api.confirm a write is refused", async () => {
+    const w = await rig({ confirm: false });
+    world = w;
+    const answer = await w.fake.callTool("photos_api", { rpcid: "XwAOJf", payload: [] });
+    expect(answer).toContain("Not done");
+    expect(w.helper.calls).toHaveLength(0);
+  });
+});

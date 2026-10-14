@@ -124,8 +124,10 @@ extras = item.at(-1): an object keyed by numbers; 76647426 → [durationMs] mark
 | Trash (list) | `zy0IHe` | `[pageId]` | `[0]` items |
 | Partner sharing (list) | `e9T5je` | `[pageId, null, …]` | items |
 
-The plugin uses `EzkLib` (search, recently added), `Z5xsfc`, `snAcKc` and `VrseUb`; the others are
-on `photos_api`'s read-only allowlist.
+The plugin uses `EzkLib` (search, recently added), `Z5xsfc`, `snAcKc` and `VrseUb`; the others in
+the table are on `photos_api`'s read-only allowlist (`READ_ONLY` in `rpc.ts`). GPTK's locked-folder
+list, `nMFwOc` `[pageId]`, only reads too, but is left off the allowlist so the reader confirms
+before a session looks into the locked folder.
 
 ### Writes GPTK knows (never called by the plugin; `photos_api` confirms first)
 

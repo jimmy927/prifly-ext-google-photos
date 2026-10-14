@@ -1,49 +1,46 @@
 /**
- * Google Photos for prifly, through the Picker API: what prifly imports.
- * `activate` registers `photos_pick` and the chip's actions; `choices`,
- * `launch` and `launched` answer the launcher "From Google Photos…".
+ * Google Photos for prifly, as tools for sessions: the reader's own library, read through
+ * photos.google.com's internal API in their own signed-in browser with the prifly Helper
+ * (`api.helper.fetch`). No launcher, chips or flags: only the tools, the session instructions
+ * (`prompt.md`) and a status line. See README.md and docs/page-notes.md.
  */
 
-import type { ExtensionApi, Launch, LaunchChoice } from "@prifly/extension-api";
-import { choicesOf, launchOf, PICK, startPick } from "./launch";
-import { openPicker } from "./pick";
-import { createRuntime, current, holder } from "./runtime";
-import { prunePicks } from "./store";
-import { photosPickTool } from "./tool";
-import { CANCEL, REOPEN } from "./waiting";
+import type { ExtensionApi } from "@prifly/extension-api";
+import { createHelper, PACE } from "./helper";
+import { type Clock, Pacer, realClock } from "./pacer";
+import { Photos } from "./photos";
+import { loadState } from "./state";
+import { StatusLine } from "./status";
+import { photosTools } from "./tools";
+
+let current: Photos | null = null;
+
+/** The running plugin, for the tests to look inside. */
+export function running(): Photos | null {
+  return current;
+}
 
 export async function activate(api: ExtensionApi): Promise<() => void> {
-  const rt = createRuntime(api);
-  holder.runtime = rt;
-  api.tools?.register([photosPickTool()]);
-  api.onAction(async (key, action) => {
-    const running = rt.running.get(key);
-    if (running === undefined) return "That pick is over.";
-    if (action === CANCEL) {
-      running.cancel();
-      return "Cancelled the pick.";
-    }
-    if (action !== REOPEN) throw new Error(`No action ${action}`);
-    return (await openPicker(rt, running.url))
-      ? "Opened the picker again."
-      : "Click the chip to open the picker.";
+  return await activateWith(api, realClock);
+}
+
+/** `activate` with the clock given, which is how the tests skip the real waits. */
+export async function activateWith(api: ExtensionApi, clock: Clock): Promise<() => void> {
+  const helper = createHelper(api);
+  const photos = new Photos({
+    api,
+    helper,
+    clock,
+    pacer: new Pacer(clock, PACE.gapMs, PACE.maxPerHour),
+    state: await loadState(api.folder),
+    status: new StatusLine(api, clock),
   });
-  const removed = await prunePicks(api.folder, Date.now()).catch(() => 0);
-  api.log("activated", { pruned: removed });
+  current = photos;
+  api.tools?.register(photosTools(() => current));
+  helper.onStatus(() => photos.helperChanged());
+  photos.helperChanged();
+  api.log("activated", { cursor: photos.state.recentCursorMs });
   return () => {
-    for (const running of rt.running.values()) running.cancel();
-    holder.runtime = null;
+    current = null;
   };
-}
-
-export function choices(_launchId: string): LaunchChoice[] {
-  return choicesOf(current());
-}
-
-export function launch(_launchId: string, key: string, input: string): Promise<Launch> {
-  return launchOf(current(), key, input);
-}
-
-export function launched(_launchId: string, key: string, sessionId: string): void {
-  if (key === PICK) startPick(current(), sessionId);
 }

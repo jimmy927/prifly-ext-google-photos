@@ -3,7 +3,7 @@
   "private": true,
   "license": "FSL-1.1-ALv2",
   "type": "module",
-  "description": "A prifly extension: Google Photos through the Picker API.",
+  "description": "A prifly extension: your Google Photos library as tools for sessions, read through your own signed-in browser with the prifly Helper.",
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit",
