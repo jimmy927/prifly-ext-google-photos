@@ -114,7 +114,8 @@ export async function recent(photos: Photos, args: Args): Promise<string> {
     const read = parsePage(await photos.rpc(RPC.search, recentPayload(pageId)));
     photos.remember(read.items);
     const newer = read.items.filter(
-      (item) => cursor === null || item.uploadedMs === null || item.uploadedMs > cursor,
+      // An item without an upload time is new only on the first look, so it is never listed again.
+      (item) => cursor === null || (item.uploadedMs !== null && item.uploadedMs > cursor),
     );
     fresh.push(...newer);
     const reachedOld = newer.length < read.items.length;

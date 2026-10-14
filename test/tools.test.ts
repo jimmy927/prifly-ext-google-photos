@@ -118,6 +118,18 @@ describe("photos_recent", () => {
   });
 });
 
+test("photos_recent: an item without an upload time is not listed again after the first look", async () => {
+  const w = await rig();
+  world = w;
+  const undated = rawItem("u1", { uploaded: 5000 });
+  undated[5] = null;
+  w.helper.rpcs["EzkLib"] = () => [[rawItem("r1", { uploaded: 1000 }), undated], null];
+  expect(await w.fake.callTool("photos_recent", {})).toContain("- u1 |");
+  expect(await w.fake.callTool("photos_recent", {})).toBe(
+    "Nothing new in Google Photos since the last look.",
+  );
+});
+
 describe("photos_albums", () => {
   test("lists albums, then an album's items with its auth key", async () => {
     const w = await rig();
@@ -209,6 +221,18 @@ describe("photos_download", () => {
     ).toBe(`https://lh3.googleusercontent.com/pw/${CLIP}=dv`);
   });
 
+  test("a picture the Helper refuses (off the declared sites) fails that item, not the sign-in", async () => {
+    const w = await searchWorld();
+    await w.fake.callTool("photos_search", { query: "kittens", thumbnails: false });
+    w.helper.failNext("refused");
+    const answer = await w.fake.callTool("photos_download", { ids: [KITTEN, KITTEN2] });
+    expect(answer).toContain(`- ${KITTEN} | failed: The browser refused to fetch the picture`);
+    expect(answer).toContain("lh3.googleusercontent.com");
+    expect(answer).toContain(`2025-08-20-${KITTEN2.slice(-10)}.jpg`);
+    expect(answer).not.toContain("sign in");
+    expect(w.fake.statuses.some((text) => text.startsWith("Signed out"))).toBe(false);
+  });
+
   test("without a scratchpad or dir it says so", async () => {
     const w = await rig({ scratchpad: false });
     world = w;
@@ -257,6 +281,16 @@ describe("photos_api", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]?.payload).toEqual(["Test", null, 2]);
     expect(sent[0]?.options["retry"]).toBe("never");
+  });
+
+  test("a confirmed write that Google answers 400 is not sent again", async () => {
+    const w = await rig();
+    world = w;
+    w.helper.rpcReplies.push({ status: 400, body: "" });
+    const answer = await w.fake.callTool("photos_api", { rpcid: "OXvT9d", payload: ["Test"] });
+    expect(answer).toBe("Google Photos answered 400 to OXvT9d.");
+    expect(w.helper.rpcCalls("OXvT9d")).toHaveLength(1);
+    expect(w.helper.pageCalls()).toHaveLength(1);
   });
 
   test("without api.confirm a write is refused", async () => {

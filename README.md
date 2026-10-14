@@ -37,7 +37,10 @@ reader's confirm, and never loop over the whole library.
 
 - The tokens come from the page's HTML, read once with one `GET https://photos.google.com/`:
   `WIZ_global_data`'s `SNlM0e` (`at`), `FdrFJe` (`f.sid`) and `cfb2h` (`bl`). They are read again
-  after a 400 or 401.
+  after a 400 or 401, and a read-only call is then sent once more; a call that may write is never
+  sent twice.
+- Without a scratchpad, `photos_search` saves thumbnails in the extension's folder, `thumbs/`,
+  where they are not cleared.
 - Each call is `POST /_/PhotosUi/data/batchexecute?rpcids=…&f.sid=…&bl=…&rt=c` with
   `f.req=[[[rpcid, JSON.stringify(payload), null, "generic"]]]&at=…`. The answer's `)]}'` prefix is
   dropped, its length-prefixed chunks are read by bracket matching, and the `wrb.fr` entry's payload

@@ -201,8 +201,9 @@ export class Photos {
   }
 
   /**
-   * One rpc's answer. A 400 or 401 reads the tokens again and tries once more; a second 401, or a
-   * redirect to accounts.google.com, is a signed-out browser.
+   * One rpc's answer. For a read-only rpcid, a 400 or 401 reads the tokens again and tries once
+   * more; a call that may write is sent once only. A 401 that stands, or a redirect to
+   * accounts.google.com, is a signed-out browser.
    */
   async rpc(rpcid: string, payload: unknown, sourcePath = "/"): Promise<unknown> {
     const retry = isReadOnly(rpcid) ? "safe" : "never";
@@ -212,7 +213,8 @@ export class Photos {
       if (!sent.ok) this.failed(sent);
       const reply = sent.value;
       const stale = reply.status === 401 || reply.status === 400;
-      if (stale && attempt === 0 && !ON_ACCOUNTS.test(reply.url)) {
+      // A call that may write is never sent a second time, even after a refusal.
+      if (stale && attempt === 0 && retry === "safe" && !ON_ACCOUNTS.test(reply.url)) {
         // The tokens may have gone stale: read the page again (which says when it is signed out).
         this.tokens = null;
         continue;
@@ -245,6 +247,14 @@ export class Photos {
       { url, method: "GET", redirect: "follow" },
       { site: IMAGE_SITE, retry: "safe", timeoutMs: 120_000 },
     );
+    if (!sent.ok && sent.kind === "refused") {
+      // On this lane a refusal means the picture or its redirect left `helper.sites` (another
+      // googleusercontent host, say), not that the browser is signed out.
+      throw new PhotosError(
+        "failed",
+        `The browser refused to fetch the picture from ${new URL(url).hostname} or where it redirected (not a site this plugin declares): ${sent.message}`,
+      );
+    }
     if (!sent.ok) this.failed(sent);
     const reply = sent.value;
     if (ON_ACCOUNTS.test(reply.url) || reply.status === 401) {
