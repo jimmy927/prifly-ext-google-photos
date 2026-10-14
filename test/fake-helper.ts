@@ -54,7 +54,6 @@ export function framed(rpcid: string, value: unknown): string {
   return `)]}'\n\n${first.length}\n${first}\n${second.length}\n${second}\n`;
 }
 
-/** A media item as the API sends it. */
 /**
  * One face group as `yQelMe` answered it live (2026-10-14), field for field: a named group's `[1]`
  * has the name at `[5]`; an unnamed one's `[1]` stops at `[4]` and its `[4][0]` is null.
@@ -90,6 +89,7 @@ export function faceGroupsAnswer(groups: unknown[][], next = ""): unknown[] {
   return [next, [[1, groups]]];
 }
 
+/** A media item as the API sends it. */
 export function rawItem(
   key: string,
   options: {

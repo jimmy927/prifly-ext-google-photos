@@ -106,7 +106,9 @@ describe("parsing", () => {
       originalUrl: "https://orig",
     });
   });
+});
 
+describe("parsing face groups and people", () => {
   test("face groups: the live yQelMe answer (2026-10-14), a named and an unnamed group", () => {
     // Copied from the live answers: page 1's first group (named) and page 2's first (unnamed).
     const named = JSON.parse(
@@ -142,7 +144,17 @@ describe("parsing", () => {
     ];
     const junk = [["short"], ["https://photos.fife.usercontent.google.com/pw/j"]];
     const noFace = [["AF1QipFaceGroupNoFace001"], ["https://example.com/x"]];
-    expect(parseFaceGroups(["", [[1, [bare, junk, noFace, null, "x"]]]])).toEqual({
+    // A long key that is not `AF1Qip…`: photos_search's person would take it as a name.
+    const notGroupKey = [
+      ["XXXXXXXXXXXXXXXXXXXXXXXX"],
+      ["https://photos.fife.usercontent.google.com/pw/n"],
+    ];
+    const account = [
+      ["AF1QipFaceGroupAccount01"],
+      ["https://photos.fife.usercontent.google.com/pw/a", null, 1, 2, 3, "partner@example.com"],
+    ];
+    const entries = [bare, junk, noFace, notGroupKey, account, null, "x"];
+    expect(parseFaceGroups(["", [[1, entries]]])).toEqual({
       groups: [
         {
           key: "AF1QipFaceGroupBare00001",

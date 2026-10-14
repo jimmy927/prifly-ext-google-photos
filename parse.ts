@@ -191,16 +191,19 @@ export type FaceGroupPage = { groups: FaceGroup[]; next: string | null };
 /**
  * One face group (confirmed live 2026-10-14):
  * `[[groupKey, [ownerId, n]], [thumbUrl, null, ts, approxCount, rank, name?], 1, 1, [[coverKey], …], …]`.
- * An unnamed group's `[1]` has 5 entries (no name). Null when it is not shaped so.
+ * An unnamed group's `[1]` has 5 entries (no name). Null when it is not shaped so, or when it is
+ * named by an e-mail address (an account, never a person).
  */
 export function parseFaceGroup(raw: unknown): FaceGroup | null {
   const group = list(raw);
   const key = str(list(group[0])[0]);
-  if (!KEY.test(key)) return null;
+  if (!isGroupKey(key)) return null;
   const info = list(group[1]);
   const face = str(info[0]);
   if (!FACE_URL.test(face)) return null;
-  return { key, name: str(info[5]), face, approxCount: num(info[3]) };
+  const name = str(info[5]);
+  if (EMAIL.test(name)) return null;
+  return { key, name, face, approxCount: num(info[3]) };
 }
 
 function faceGroupsIn(value: unknown): FaceGroup[] {
