@@ -55,6 +55,41 @@ export function framed(rpcid: string, value: unknown): string {
 }
 
 /** A media item as the API sends it. */
+/**
+ * One face group as `yQelMe` answered it live (2026-10-14), field for field: a named group's `[1]`
+ * has the name at `[5]`; an unnamed one's `[1]` stops at `[4]` and its `[4][0]` is null.
+ */
+export function rawFaceGroup(key: string, name?: string, count = 17): unknown[] {
+  const thumb = `https://photos.fife.usercontent.google.com/pw/AP1Gcz${key.slice(-8)}`;
+  const info: unknown[] =
+    name === undefined
+      ? [thumb, null, 1791284513114, count, 89054.09375]
+      : [thumb, null, 1791284511906, count, 20428750, name];
+  const cover = name === undefined ? null : [`AF1QipCover${key.slice(-12)}`];
+  return [
+    [key, ["116164549947718563960", "16778066"]],
+    info,
+    1,
+    1,
+    [cover, null, 1262304000, null, 1, 0],
+    null,
+    null,
+    name === undefined ? [2] : [2, 1],
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    1,
+  ];
+}
+
+/** A `yQelMe` answer: `[nextPageToken, [[1, groups]]]`; "" as the token on the last page. */
+export function faceGroupsAnswer(groups: unknown[][], next = ""): unknown[] {
+  return [next, [[1, groups]]];
+}
+
 export function rawItem(
   key: string,
   options: {

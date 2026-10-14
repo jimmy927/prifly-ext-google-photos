@@ -1,7 +1,7 @@
 /**
  * Reading photos.google.com's answers: media items, pages of them, albums, one item's info, and the
- * people on the `/people` page. Array positions follow Google Photos Toolkit's parser and are
- * unverified against a live answer: see docs/page-notes.md.
+ * people (face groups). Array positions follow Google Photos Toolkit's parser; which of them are
+ * confirmed against a live answer is in docs/page-notes.md.
  */
 
 export type Item = {
@@ -136,6 +136,9 @@ export function parseItemInfo(value: unknown): ItemInfo | null {
 const FACE_URL =
   /^https:\/\/(lh\d\.googleusercontent\.com|photos\.fife\.usercontent\.google\.com)\//;
 const KEY = /^[A-Za-z0-9_-]{20,}$/;
+
+/** A face-group (or media) key as Google Photos writes them: `AF1Qip…`, never a person's name. */
+export const isGroupKey = (value: string): boolean => /^AF1Qip[A-Za-z0-9_-]{16,}$/.test(value);
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** The first face URL in the first two levels of an array. */
@@ -172,6 +175,55 @@ function personOf(entry: unknown[]): Person | null {
 function isMediaItem(entry: unknown[]): boolean {
   const item = parseItem(entry);
   return item !== null && item.width !== null && item.height !== null && item.takenMs !== null;
+}
+
+/** A face group as `yQelMe` answers it: a person or pet, named or not. */
+export type FaceGroup = Person & {
+  /**
+   * `group[1][3]`, which tracks the group's item count but is not exact: live, "Adolf Engelbrecht"
+   * had 4 here and a search by that name found 5. Null when absent.
+   */
+  approxCount: number | null;
+};
+
+export type FaceGroupPage = { groups: FaceGroup[]; next: string | null };
+
+/**
+ * One face group (confirmed live 2026-10-14):
+ * `[[groupKey, [ownerId, n]], [thumbUrl, null, ts, approxCount, rank, name?], 1, 1, [[coverKey], …], …]`.
+ * An unnamed group's `[1]` has 5 entries (no name). Null when it is not shaped so.
+ */
+export function parseFaceGroup(raw: unknown): FaceGroup | null {
+  const group = list(raw);
+  const key = str(list(group[0])[0]);
+  if (!KEY.test(key)) return null;
+  const info = list(group[1]);
+  const face = str(info[0]);
+  if (!FACE_URL.test(face)) return null;
+  return { key, name: str(info[5]), face, approxCount: num(info[3]) };
+}
+
+function faceGroupsIn(value: unknown): FaceGroup[] {
+  return list(value).flatMap((each) => {
+    const group = parseFaceGroup(each);
+    return group === null ? [] : [group];
+  });
+}
+
+/**
+ * A page of face groups (`yQelMe`, confirmed live 2026-10-14): `[nextPageToken, [[1, groups]], …]`.
+ * The groups are read at `[1][0][1]`; only if nothing is there, every `[1][i][1]` is tried (a
+ * guarded fallback in case the section order moves), taking only entries shaped like a group.
+ */
+export function parseFaceGroups(value: unknown): FaceGroupPage {
+  const answer = list(value);
+  const next = str(answer[0]);
+  const sections = list(answer[1]);
+  let groups = faceGroupsIn(list(sections[0])[1]);
+  if (groups.length === 0) {
+    groups = sections.slice(1).flatMap((section) => faceGroupsIn(list(section)[1]));
+  }
+  return { groups, next: next === "" ? null : next };
 }
 
 export type People = {

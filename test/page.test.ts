@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { dataRequests, initData, isSignInPage, readTokens } from "../page";
-import { parseAlbums, parseItem, parseItemInfo, parsePage, parsePeople } from "../parse";
-import { rawItem, SIGNED_IN_HTML, TOKENS } from "./fake-helper";
+import {
+  parseAlbums,
+  parseFaceGroups,
+  parseItem,
+  parseItemInfo,
+  parsePage,
+  parsePeople,
+} from "../parse";
+import { rawFaceGroup, rawItem, SIGNED_IN_HTML, TOKENS } from "./fake-helper";
 
 describe("the page", () => {
   test("tokens come from WIZ_global_data", () => {
@@ -98,6 +105,67 @@ describe("parsing", () => {
       downloadUrl: "https://dl",
       originalUrl: "https://orig",
     });
+  });
+
+  test("face groups: the live yQelMe answer (2026-10-14), a named and an unnamed group", () => {
+    // Copied from the live answers: page 1's first group (named) and page 2's first (unnamed).
+    const named = JSON.parse(
+      '[["AF1QipPa6f7mH5267R-GHOGvrbE7KYPt6u5_srE",["116164549947718563960","16778066"]],["https://photos.fife.usercontent.google.com/pw/AP1GczMavRz73MhLop7Ab",null,1791284511906,14782,20428750,"Caspian"],1,1,[["AF1QipN5YXZQSowHVkUdLfCNsJN1BUYbiTXVeGcecyAm"],null,1262304000,null,1,0],null,null,[2,1],null,null,null,null,null,null,1]',
+    );
+    const unnamed = JSON.parse(
+      '[["AF1QipOhke0khx1Qrsa6wzzxTMSUyrVNDFdtMNQ",["116164549947718563960","16783547"]],["https://photos.fife.usercontent.google.com/pw/AP1GczMtwJt9n8BbdiA",null,1791284513114,17,89054.09375],1,1,[null,null,220924800,null,1,0.7597817],null,null,[2],null,null,null,null,null,null,1]',
+    );
+    const answer = ["AKFEYqEepVY7wGAv-token", [[1, [named, unnamed]]]];
+    expect(parseFaceGroups(answer)).toEqual({
+      groups: [
+        {
+          key: "AF1QipPa6f7mH5267R-GHOGvrbE7KYPt6u5_srE",
+          name: "Caspian",
+          face: "https://photos.fife.usercontent.google.com/pw/AP1GczMavRz73MhLop7Ab",
+          approxCount: 14782,
+        },
+        {
+          key: "AF1QipOhke0khx1Qrsa6wzzxTMSUyrVNDFdtMNQ",
+          name: "",
+          face: "https://photos.fife.usercontent.google.com/pw/AP1GczMtwJt9n8BbdiA",
+          approxCount: 17,
+        },
+      ],
+      next: "AKFEYqEepVY7wGAv-token",
+    });
+  });
+
+  test("face groups: missing fields are tolerated, junk is skipped, a moved list is still found", () => {
+    const bare = [
+      ["AF1QipFaceGroupBare00001"],
+      ["https://photos.fife.usercontent.google.com/pw/b"],
+    ];
+    const junk = [["short"], ["https://photos.fife.usercontent.google.com/pw/j"]];
+    const noFace = [["AF1QipFaceGroupNoFace001"], ["https://example.com/x"]];
+    expect(parseFaceGroups(["", [[1, [bare, junk, noFace, null, "x"]]]])).toEqual({
+      groups: [
+        {
+          key: "AF1QipFaceGroupBare00001",
+          name: "",
+          face: "https://photos.fife.usercontent.google.com/pw/b",
+          approxCount: null,
+        },
+      ],
+      next: null,
+    });
+    // The groups in a later section when the first holds none.
+    const moved = parseFaceGroups([
+      null,
+      [
+        [1, []],
+        [2, [rawFaceGroup("AF1QipFaceGroupMoved0001")]],
+      ],
+    ]);
+    expect(moved.groups.map((each) => each.key)).toEqual(["AF1QipFaceGroupMoved0001"]);
+    expect(moved.next).toBeNull();
+    for (const odd of [null, "x", [], [null, null], [1, [[1, null]]]]) {
+      expect(parseFaceGroups(odd)).toEqual({ groups: [], next: null });
+    }
   });
 
   test("people: arrays with a key and a face URL, named by their first short text", () => {

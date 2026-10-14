@@ -17,7 +17,7 @@ import {
 } from "./helper";
 import { type Clock, PacedOut, type Pacer } from "./pacer";
 import { isSignInPage, readTokens } from "./page";
-import type { Album, Item } from "./parse";
+import type { Album, FaceGroup, Item } from "./parse";
 import { isReadOnly } from "./rpc";
 import type { State } from "./state";
 import { connectedText, NO_HELPER_TEXT, type StatusLine, signedOutText } from "./status";
@@ -68,6 +68,8 @@ export class Photos {
   private readonly known = new Map<string, Item>();
   /** Albums `photos_albums` listed, by key: a shared one's auth key is needed to read it. */
   readonly albums = new Map<string, Album>();
+  /** Face groups `photos_people` (or a person-key search) read, by key: how a key finds its name. */
+  readonly people = new Map<string, FaceGroup>();
 
   constructor(deps: PhotosDeps) {
     this.deps = deps;

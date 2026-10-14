@@ -23,7 +23,19 @@ Calls the fixing agent made while fixing this (through the installed plugin's to
 | Call | Answer |
 |---|---|
 | `photos_api {rpcid: "EzkLib", payload: ["cat", null, null], sourcePath: "/search/cat"}` | 6 items; each `item[1][0]` is `https://photos.fife.usercontent.google.com/pw/AP1Gcz…`, `[1][1]`/`[1][2]` width/height, `[2]` taken ms, `[5]` uploaded ms, `[6]` `["AF1Qip…"]` (the owner's 32-character account key, the same key the `/people` page listed as the unnamed entry), extras object last. Next page id `""` (no more). |
-| `photos_api {rpcid: "yQelMe", payload: [null, null, null, [[1, null, 1]]], sourcePath: "/people"}` | Not sent: `yQelMe` was not on the installed plugin's read-only list, and that prifly could not show a confirm card. **So the face-groups call is still unverified live.** |
+| `photos_api {rpcid: "yQelMe", payload: [null, null, null, [[1, null, 1]]], sourcePath: "/people"}` | Not sent: `yQelMe` was not on the installed plugin's read-only list, and that prifly could not show a confirm card. (Sent later the same day from build e75b413, which had it on the list: see "Live check of the face groups".) |
+
+## Live check of the face groups, 2026-10-14 (installed build e75b413)
+
+`photos_people` answered "yQelMe answered a list of 2, with 0 face-group entries": the call worked,
+the parser looked at the wrong depth. Calls made then, all through `photos_api` (read-only list):
+
+| Call | Answer |
+|---|---|
+| `yQelMe`, `[null, null, null, [[1, null, 1]]]`, `/people` | 173 kB: `[token, [[1, groups]]]`, the named groups first, ordered by `group[1][4]` descending. **Verified.** |
+| `yQelMe`, `[<that token>, null, null, [[1, null, 1]]]`, `/people` | 74 kB: a new token and the next groups (unnamed ones). **Paging verified.** |
+| `EzkLib`, `["_c<groupKey>", null, null]`, `/search/_c<groupKey>` (for two groups) | Hundreds of items for both, largely the same: **not** a face-group filter (a guess at an old `/search/_c…` URL form). Not used. |
+| `EzkLib`, `["Adolf Engelbrecht", null, null]`, `/search/Adolf%20Engelbrecht` | 5 items, next page `""`; that group's `group[1][3]` was 4. **Search by a group's name verified**; the count is approximate. |
 
 ## Live capture before the plugin was installed: not done
 
@@ -146,9 +158,10 @@ extras = item.at(-1): an object keyed by numbers; 76647426 → [durationMs] mark
 | Shared links | `F2A0H` | `[pageId, null, 2, null, 3]` | `[0]` links |
 | Trash (list) | `zy0IHe` | `[pageId]` | `[0]` items |
 | Partner sharing (list) | `e9T5je` | `[pageId, null, …]` | items |
-| Face groups | `yQelMe` | `[null, null, null, [[1, null, 1]]]` | unknown; see "People" (not from GPTK) |
+| Face groups | `yQelMe` | `[pageToken, null, null, [[1, null, 1]]]` | `[0]` next page token, `[1][0][1]` groups; see "People" (not from GPTK) |
 
-`EzkLib` and `Z5xsfc` are confirmed live (see "Live check"); the rest stay unverified.
+`EzkLib`, `Z5xsfc` and `yQelMe` are confirmed live (see "Live check" and "Live check of the face
+groups"); the rest stay unverified.
 The plugin uses `EzkLib` (search, recently added), `Z5xsfc`, `snAcKc`, `VrseUb` and `yQelMe`; the others in
 the table are on `photos_api`'s read-only allowlist (`READ_ONLY` in `rpc.ts`). GPTK's locked-folder
 list, `nMFwOc` `[pageId]`, only reads too, but is left off the allowlist so the reader confirms
@@ -163,7 +176,7 @@ before a session looks into the locked folder.
 `DaSgWe` date, `AQNOFd` description, `swbisb` match by hash. None of these was called while
 writing the plugin.
 
-## People (face-groups rpcid unverified live)
+## People (face groups verified live 2026-10-14)
 
 GPTK has no people call. The first version read the `/people` page's server-rendered data; live,
 that page held only the accounts the library is shared with, in a block no rpcid names (see "Live
@@ -185,35 +198,70 @@ The same table names `EzkLib` PhotosSearchItems, `Z5xsfc` PhotosGetUserCollectio
 PhotosGetOneUpItem, which matches what GPTK and the live check found, so the names are trusted.
 `yQelMe` and `sCpehe` are reads by their names and are on `photos_api`'s read-only list.
 
-**The payload** `[null, null, null, [[1, null, 1]]]` is the one a captured request sent
-(`github.com/clearminds/album-print-flow`, `_fetch_batchexecute_yqelme`, from a HAR); its answer
-there held `photos.fife.usercontent.google.com` URLs each followed by `null` and a 13-digit ms
-timestamp. No source documents the answer's layout, and none says what the payload's fields mean
-(paging included), so the plugin reads one answer only.
+**The request** (verified live 2026-10-14): `yQelMe`, `source-path=/people`, payload
+`[pageToken, null, null, [[1, null, 1]]]`, `pageToken` null for the first page. The payload is the
+one a captured request sent (`github.com/clearminds/album-print-flow`,
+`_fetch_batchexecute_yqelme`, from a HAR); putting the previous answer's `[0]` in its first slot
+gives the next page (tried live once: a different token and different groups came back). What
+`[[1, null, 1]]` means is unknown.
 
-**How `photos_people` reads it** (`tools-read.ts`, `parse.ts` `parsePeople`):
+**The answer** (verified live 2026-10-14):
 
-1. `yQelMe` with that payload, `source-path=/people`. A face group is taken to be an array whose
-   `[0]` is a key (20+ characters of `[A-Za-z0-9_-]`) that holds a face URL (on
-   `lh*.googleusercontent.com` or `photos.fife.usercontent.google.com`) in its first two levels;
-   its name is the first other short string. Media items (`[key, [url, w, h, …], takenMs, …]`) are
-   skipped. An entry named by an e-mail address is an account, and so is every entry in the same
-   list as one (live, the unnamed reader sat beside the partner's address): accounts are never
-   listed as people.
-2. If that gives no face groups (refused, an error status other than 429, or nothing plausible),
-   it reads the `/people` page and takes people only from `AF_initDataCallback` blocks that
-   `AF_dataServiceRequests` says a face-groups rpcid (`yQelMe`, `sCpehe`) produced.
-3. If still none, the answer names what it saw: `yQelMe`'s outcome (the answer's outline and how
-   many face-group and account entries it held, or the error), every page block with its rpcid and
-   counts, and which face-groups rpcids the page's text names (inline JS included). It ends with
-   the `photos_api` call to see the raw `yQelMe` answer.
+```
+[nextPageToken, [[1, [group, group, …]]], …]
+group = [
+  [groupKey, [ownerId, n]],                     // groupKey "AF1Qip…" (~39 chars); ownerId the account's numeric id
+  [thumbUrl, null, tsMs, approxCount, rank, name?],  // thumbUrl on photos.fife.usercontent.google.com/pw/…
+  1, 1,
+  [[coverMediaKey] | null, null, birthdaySec?, null, 1, score],
+  null, null,
+  [2, 1] (named) | [2] (unnamed),
+  null × 6, 1,
+]
+```
 
-To verify once the new version is installed: run `photos_people`; if it lists no face groups, run
-the `photos_api` call it suggests and correct `peoplePayload` / `parsePeople` with what comes back.
+- `group[0][0]` is the key; `group[1][5]` the name, **absent** in an unnamed group (its `[1]` has
+  5 entries) and `group[4][0]` is then null too.
+- `group[1][3]` tracks the item count but is not exact: "Adolf Engelbrecht" had 4 there, and a
+  search for that name found 5. The tool says "about N items".
+- `group[1][4]` orders the list (descending): named groups came first on page 1, unnamed ones on
+  page 2. `group[4][2]` looked like a birthday in seconds and is not read.
+- Not seen: the last page's token. The parser takes `""`, null or a missing `[0]` as "no more".
 
-Search by person goes through text search: Google Photos search accepts a named person's name in
-the query ("Anna kittens"), so `photos_search`'s `person` is put in front of the query text.
-Unverified as well.
+**How `photos_people` reads it** (`tools-read.ts` `readFaceGroups`, `parse.ts` `parseFaceGroups`):
+
+1. `yQelMe` page by page until `limit` groups, an empty token, or 3 pages (each call paced like
+   every other). Groups are read at `[1][0][1]`; only when that holds none, every `[1][i][1]` is
+   tried. An entry counts only with an `AF1Qip`-style key at `[0][0]` and a picture URL at `[1][0]`.
+   Every group read is kept for the session (`Photos.people`), for `photos_search`'s `person`.
+2. If page 1 gives no face groups (refused, an error status other than 429, or nothing in that
+   shape), it reads the `/people` page and takes people only from `AF_initDataCallback` blocks
+   that `AF_dataServiceRequests` says a face-groups rpcid (`yQelMe`, `sCpehe`) produced: first in
+   `yQelMe`'s shape, else with the older loose guess (`parsePeople`: an array whose `[0]` is a key
+   and that holds a face URL; an entry named by an e-mail address is an account and never listed).
+3. If still none, the answer names what it saw and ends with the `photos_api` call for the raw
+   `yQelMe` answer.
+
+### Search by person
+
+`photos_search`'s `person` is a name or a face-group key:
+
+- **A name** goes in front of the query text ("Anna kittens"); when a group read this session has
+  that name (any case), its own spelling is used. Search by a group's name is **verified live**
+  (above).
+- **A key** of a named group becomes that group's name, from the groups `photos_people` read, or
+  read on the spot with `yQelMe` (page by page, until the key is found, at most 3 pages).
+- **A key of an unnamed group** is refused with the reason: there is nothing to search by.
+
+**Unverified / unknown: a call that lists one face group's items.** No published source has one:
+GPTK has no people calls, and the web client's rpc table (tnc1997, above) names no "items of a
+cluster" method; `sCpehe` (`PhotosReadClustersById`) by its name reads clusters, not their items,
+and was not tried. The `/search/_c<groupKey>` form was tried live as `EzkLib` text and does not
+filter (see the live check). The likeliest place is `EzkLib` with a filter tuple in the payload's
+second slot, as recently added (`[[4, "ra", 0, 0]]`) and favourites (`[[5, "8", 0, 9]]`) use, but
+its form for a face group is unknown. To find it: open a person's page on photos.google.com with
+DevTools' network tab and read the `batchexecute` request it sends (or that page's
+`AF_dataServiceRequests`). Until then an unnamed group cannot be searched.
 
 ## Downloads
 

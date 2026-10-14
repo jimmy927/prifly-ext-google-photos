@@ -1,7 +1,7 @@
 /**
  * The rpcids the plugin calls and their payloads, and which rpcids `photos_api` may send without
- * asking. Mostly taken from Google Photos Toolkit; `EzkLib` and `Z5xsfc` are confirmed live, the
- * face-groups call (`yQelMe`) is not yet: see docs/page-notes.md.
+ * asking. Mostly taken from Google Photos Toolkit; `EzkLib`, `Z5xsfc` and the face-groups call
+ * (`yQelMe`, paging included) are confirmed live: see docs/page-notes.md.
  */
 
 export const RPC = {
@@ -40,10 +40,11 @@ export function albumItemsPayload(album: string, pageId: string | null, authKey:
 
 /**
  * The face groups' payload, as one captured request sent it (github.com/clearminds/album-print-flow,
- * `_fetch_batchexecute_yqelme`). Unverified here: docs/page-notes.md, "People".
+ * `_fetch_batchexecute_yqelme`), with the previous answer's `[0]` page token in the first slot for
+ * the next page. Both confirmed live 2026-10-14: docs/page-notes.md, "People".
  */
-export function peoplePayload(): unknown {
-  return [null, null, null, [[1, null, 1]]];
+export function peoplePayload(pageToken: string | null = null): unknown {
+  return [pageToken, null, null, [[1, null, 1]]];
 }
 
 export function itemInfoPayload(key: string): unknown {

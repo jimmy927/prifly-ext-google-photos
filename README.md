@@ -17,9 +17,9 @@ its read-only list, which the reader confirms on a card first (`api.confirm`).
 
 | Tool | What it does |
 |---|---|
-| `photos_search` | Text search, as the search box does (`query`), optionally with a named `person` (put in front of the text) and a `from` / `to` day range (filtered by day taken). Returns media keys, dates, sizes, and saves a 256 px square thumbnail of each to `<scratchpad>/google-photos/thumbs/`. At most 3 pages. |
+| `photos_search` | Text search, as the search box does (`query`), optionally with a `person`, a name or a named face group's key from `photos_people` (the group's name is put in front of the text; an unnamed group is refused, since no call that lists one group's items is known) and a `from` / `to` day range (filtered by day taken). Returns media keys, dates, sizes, and saves a 256 px square thumbnail of each to `<scratchpad>/google-photos/thumbs/`. At most 3 pages. |
 | `photos_recent` | What was added since the last call, by upload time. The first call lists the most recently added and sets the cursor; the cursor is kept in `state.json` in the extension's folder. |
-| `photos_people` | The people and pets Google Photos grouped faces into, read with the face-groups rpc (`yQelMe`), else from `/people` page data a face-groups rpcid produced. Never the accounts the library is shared with; when it finds nothing it names what it saw. |
+| `photos_people` | The people and pets Google Photos grouped faces into (key, name or "(no name)", approximate item count), read with the face-groups rpc (`yQelMe`, up to `limit`, at most 3 pages), else from `/people` page data a face-groups rpcid produced. Never the accounts the library is shared with; when it finds nothing it names what it saw. |
 | `photos_albums` | The albums (key, title, count, shared), or with `album` the items of one. |
 | `photos_download` | Items by key as files: originals (`=d`) by default, or resized to fit `size` px (`=w<size>-h<size>`); videos (`=dv`) only with `videos: true`. Into `<scratchpad>/google-photos/` unless `dir` is given. A key no tool listed is looked up once (`VrseUb`). |
 | `photos_api` | Any rpcid with a payload, answered raw. The rpcids known to only read (`READ_ONLY` in `rpc.ts`) run at once; any other is shown on a confirm card with its payload and sent only on Confirm. Cancel answers "Not done: you cancelled". |
@@ -54,8 +54,9 @@ reader's confirm, and never loop over the whole library.
   prifly Helper…". A change between connected and not shows at once; other changes at most every
   15 minutes.
 
-The rpcids, payloads and answer shapes are in `docs/page-notes.md`. They come from Google Photos
-Toolkit and have **not yet been checked against a live page**; the notes list the live check to do.
+The rpcids, payloads and answer shapes are in `docs/page-notes.md`. Most come from Google Photos
+Toolkit; search, recently added, albums, face groups (`yQelMe`, with paging) and search by a
+person's name were confirmed live on 2026-10-14, and the notes mark what is still unverified.
 
 ## What is where
 

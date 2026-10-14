@@ -9,11 +9,13 @@ import { day, flag, requiredText, text, thumbFolder, whole } from "./args";
 import { dayOf, shortKey, THUMB_SUFFIX, writePicture } from "./files";
 import { dataRequests, initData, rpcidsNamed } from "./page";
 import {
+  type FaceGroup,
   type Item,
+  isGroupKey,
   type People,
-  type Person,
   parseAlbumItems,
   parseAlbums,
+  parseFaceGroups,
   parsePage,
   parsePeople,
 } from "./parse";
@@ -76,6 +78,48 @@ function inRange(item: Item, from: number | null, to: number | null): boolean {
   return (from === null || item.takenMs >= from) && (to === null || item.takenMs <= to);
 }
 
+/**
+ * What `person` puts in front of the search text. Google Photos' search takes a named face group's
+ * name (confirmed live 2026-10-14: "Adolf Engelbrecht" found that group's photos), so:
+ * - a face-group key becomes its group's name, from the groups `photos_people` read, or read here
+ *   with `yQelMe` (page by page, until the key is found) when it has not been;
+ * - a name is used as given, spelled as its group has it when a group read so far has that name.
+ * An unnamed group has nothing to search by: no call that lists one face group's items is known
+ * (docs/page-notes.md, "Search by person"), so that is refused with the reason.
+ */
+async function personText(
+  photos: Photos,
+  person: string,
+): Promise<{ name: string } | { refusal: string }> {
+  if (!isGroupKey(person)) {
+    const wanted = person.toLocaleLowerCase();
+    const known = [...photos.people.values()].find(
+      (group) => group.name !== "" && group.name.toLocaleLowerCase() === wanted,
+    );
+    return { name: known?.name ?? person };
+  }
+  let group = photos.people.get(person);
+  const notes: string[] = [];
+  if (group === undefined) {
+    await readFaceGroups(photos, notes, (groups) => groups.some((each) => each.key === person));
+    group = photos.people.get(person);
+  }
+  if (group === undefined) {
+    return {
+      refusal: [
+        `No face group with the key ${person} was found (photos_people's first ${MAX_PAGES} pages). Pass the person's name instead, or a key photos_people listed.`,
+        ...notes,
+      ].join("\n"),
+    };
+  }
+  if (group.name === "") {
+    return {
+      refusal: `The face group ${person} has no name, and Google Photos' search finds people only by name; no call that lists one face group's items is known yet (docs/page-notes.md, "Search by person"). Ask the reader to name the group in Google Photos, or search by text without person.`,
+    };
+  }
+  return { name: group.name };
+}
+
 export async function search(
   photos: Photos,
   args: Args,
@@ -87,7 +131,9 @@ export async function search(
   const to = day(args, "to", true);
   const limit = whole(args, "limit", 1, 30, 12);
   const thumbs = flag(args, "thumbnails", true);
-  const asked = person === undefined ? query : `${person} ${query}`;
+  const who = person === undefined ? undefined : await personText(photos, person);
+  if (who !== undefined && "refusal" in who) return who.refusal;
+  const asked = who === undefined ? query : `${who.name} ${query}`;
   const found: Item[] = [];
   let pageId: string | null = null;
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -168,23 +214,65 @@ function counted(read: People): string {
   return `${read.people.length} face-group entries${accounts}`;
 }
 
-/** What the face-groups call gave, or why it gave nothing (a guessed payload may be refused). */
-async function peopleFromRpc(photos: Photos, notes: string[]): Promise<Person[]> {
-  try {
-    const value = await photos.rpc(RPC.people, peoplePayload(), "/people");
-    const read = parsePeople([value]);
-    notes.push(`${RPC.people} answered ${outline(value)}, with ${counted(read)}.`);
-    return read.people;
-  } catch (caught) {
-    // A refusal or an error status is a finding for the answer. A 429 stops here: no more calls.
-    const finding =
-      caught instanceof PhotosError &&
-      (caught.kind === "refused" || caught.kind === "failed") &&
-      !caught.message.includes("(429)");
-    if (!finding) throw caught;
-    notes.push(`${RPC.people} gave nothing: ${caught.message}`);
-    return [];
+type GroupsRead = {
+  groups: FaceGroup[];
+  /** Google Photos said there are more pages than were read. */
+  more: boolean;
+};
+
+/**
+ * Reads face groups with `yQelMe`, one page at a time (the page token goes back in the payload),
+ * until `enough` says so, the last page, or `MAX_PAGES`. Each group is kept in `photos.people`.
+ * A refusal or an error status is a finding for `notes` and ends the reading with what was read;
+ * a 429 or a sign-in is thrown, so no more calls are made.
+ */
+async function readFaceGroups(
+  photos: Photos,
+  notes: string[],
+  enough: (groups: FaceGroup[]) => boolean,
+): Promise<GroupsRead> {
+  const groups: FaceGroup[] = [];
+  let token: string | null = null;
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    let value: unknown;
+    try {
+      value = await photos.rpc(RPC.people, peoplePayload(token), "/people");
+    } catch (caught) {
+      const finding =
+        caught instanceof PhotosError &&
+        (caught.kind === "refused" || caught.kind === "failed") &&
+        !caught.message.includes("(429)");
+      if (!finding) throw caught;
+      notes.push(`${RPC.people} page ${page} gave nothing: ${caught.message}`);
+      return { groups, more: false };
+    }
+    const read = parseFaceGroups(value);
+    for (const group of read.groups) photos.people.set(group.key, group);
+    groups.push(...read.groups);
+    notes.push(
+      `${RPC.people} page ${page} answered ${outline(value)}, with ${read.groups.length} face groups.`,
+    );
+    token = read.groups.length === 0 ? null : read.next;
+    if (token === null || enough(groups)) break;
   }
+  return { groups, more: token !== null };
+}
+
+/**
+ * What one `/people` page block holds and which of it is taken: a block a face-groups rpcid made
+ * (`trusted`) is read with yQelMe's own shape first and with the looser guess after; an untrusted
+ * block's entries are only counted.
+ */
+function pageBlock(data: unknown, trusted: boolean): { taken: FaceGroup[]; what: string } {
+  const groups = trusted ? parseFaceGroups(data).groups : [];
+  if (groups.length > 0) return { taken: groups, what: `${groups.length} face groups` };
+  const read = parsePeople([data]);
+  const taken = trusted ? read.people.map((each) => ({ ...each, approxCount: null })) : [];
+  const what =
+    read.people.length + read.accounts.length === 0
+      ? "nothing shaped like a person"
+      : `${counted(read)}${trusted || read.people.length === 0 ? "" : ", not taken: no face-groups rpcid made it"}`;
+  return { taken, what };
 }
 
 /**
@@ -192,24 +280,19 @@ async function peopleFromRpc(photos: Photos, notes: string[]): Promise<Person[]>
  * face-groups rpcid produced: live, the page held the accounts the library is shared with in a
  * block no rpcid names, and those are never people. Every block is named in `notes`.
  */
-async function peopleFromPage(photos: Photos, notes: string[]): Promise<Person[]> {
+async function peopleFromPage(photos: Photos, notes: string[]): Promise<FaceGroup[]> {
   const html = await photos.page("/people");
   const requests = dataRequests(html);
   const blocks = [...initData(html)];
   const rpcids = [...new Set([...requests.values()].map((each) => each.rpcid))];
   photos.deps.api.log("people_rpc", { rpcids: rpcids.join(","), blocks: blocks.length });
-  const found: Person[] = [];
+  const found: FaceGroup[] = [];
   const seen: string[] = [];
   for (const [key, data] of blocks) {
     const rpcid = requests.get(key)?.rpcid ?? "";
-    const read = parsePeople([data]);
-    const trusted = CLUSTER_RPCIDS.includes(rpcid);
-    if (trusted) found.push(...read.people);
-    const what =
-      read.people.length + read.accounts.length === 0
-        ? "nothing shaped like a person"
-        : `${counted(read)}${trusted || read.people.length === 0 ? "" : ", not taken: no face-groups rpcid made it"}`;
-    seen.push(`${key} (${rpcid === "" ? "no rpcid" : `rpcid ${rpcid}`}): ${what}`);
+    const block = pageBlock(data, CLUSTER_RPCIDS.includes(rpcid));
+    found.push(...block.taken);
+    seen.push(`${key} (${rpcid === "" ? "no rpcid" : `rpcid ${rpcid}`}): ${block.what}`);
   }
   const named = rpcidsNamed(html, CLUSTER_RPCIDS);
   notes.push(
@@ -221,23 +304,37 @@ async function peopleFromPage(photos: Photos, notes: string[]): Promise<Person[]
 export async function people(photos: Photos, args: Args): Promise<string> {
   const limit = whole(args, "limit", 1, 200, 50);
   const notes: string[] = [];
-  let found = await peopleFromRpc(photos, notes);
-  if (found.length === 0) found = await peopleFromPage(photos, notes);
-  const unique = [...new Map(found.map((each) => [each.key, each])).values()].slice(0, limit);
-  if (unique.length === 0) {
+  const read = await readFaceGroups(photos, notes, (groups) => groups.length >= limit);
+  let found = read.groups;
+  if (found.length === 0) {
+    found = await peopleFromPage(photos, notes);
+    for (const group of found) photos.people.set(group.key, group);
+  }
+  const unique = [...new Map(found.map((each) => [each.key, each])).values()];
+  const shown = unique.slice(0, limit);
+  if (shown.length === 0) {
     return [
-      "No face groups could be read from Google Photos. How this plugin finds them is not yet checked against a live answer (docs/page-notes.md, People), so this is likely the plugin, not the library; do not present any account or sharing partner as a person.",
+      "No face groups could be read from Google Photos. The face-groups answer's shape was confirmed live on 2026-10-14 (docs/page-notes.md, People), so it may have changed since; do not present any account or sharing partner as a person.",
       ...notes,
       `To look at the raw answer, call photos_api with rpcid ${RPC.people}, payload ${JSON.stringify(peoplePayload())} and sourcePath /people.`,
     ].join("\n");
   }
-  const lines = unique.map(
-    (each) => `- ${each.key} | ${each.name === "" ? "(no name)" : each.name}`,
+  const lines = shown.map((each) => {
+    const count = each.approxCount === null ? "" : ` | about ${each.approxCount} items`;
+    return `- ${each.key} | ${each.name === "" ? "(no name)" : each.name}${count}`;
+  });
+  const capped = unique.length > limit || (unique.length === limit && read.more);
+  const more = capped
+    ? "\nGoogle Photos has more face groups than listed here; raise limit (up to 200) to see more."
+    : read.more
+      ? `\nGoogle Photos has more face groups than listed here (one call reads at most ${MAX_PAGES} pages of them).`
+      : "";
+  return (
+    [
+      `${shown.length} people and pets (key | name | approx. item count, not exact). To find someone's photos, call photos_search with person set to their name or key (a key works only for a named group).`,
+      ...lines,
+    ].join("\n") + more
   );
-  return [
-    `${unique.length} people and pets (key | name). To find someone's photos, call photos_search with person set to their name.`,
-    ...lines,
-  ].join("\n");
 }
 
 async function albumList(photos: Photos, limit: number): Promise<string> {

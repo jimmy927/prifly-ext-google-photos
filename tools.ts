@@ -57,13 +57,14 @@ export function photosTools(current: () => Photos | null): ExtensionTool[] {
   return [
     tool(
       "photos_search",
-      'Searches the reader\'s Google Photos by text, as the search box does ("kittens", "beach", a place), optionally for one person (their name as Google Photos has it) and a range of days taken. Returns media keys, dates and sizes, and saves a small square thumbnail of each to disk (paths in the answer) so you can look at them. Reads at most 3 pages. Pass the keys to photos_download.',
+      'Searches the reader\'s Google Photos by text, as the search box does ("kittens", "beach", a place), optionally for one person (their face-group key from photos_people, or their name as Google Photos has it) and a range of days taken. Returns media keys, dates and sizes, and saves a small square thumbnail of each to disk (paths in the answer) so you can look at them. Reads at most 3 pages. Pass the keys to photos_download.',
       {
         query: { type: "string", minLength: 1, description: "What to search for." },
         person: {
           type: "string",
           minLength: 1,
-          description: "A named person or pet to search with.",
+          description:
+            "A person or pet to search with: a face-group key from photos_people (a named group only) or their name.",
         },
         from: { type: "string", description: "First day taken, YYYY-MM-DD." },
         to: { type: "string", description: "Last day taken, YYYY-MM-DD." },
@@ -81,7 +82,7 @@ export function photosTools(current: () => Photos | null): ExtensionTool[] {
     ),
     tool(
       "photos_people",
-      "Lists the people and pets Google Photos has grouped faces into (key and name). Use a name with photos_search's person.",
+      "Lists the people and pets Google Photos has grouped faces into (key, name and an approximate item count). Use a name or a named group's key with photos_search's person.",
       { limit: LIMIT(200, 50) },
       (photos, args) => people(photos, args),
     ),
