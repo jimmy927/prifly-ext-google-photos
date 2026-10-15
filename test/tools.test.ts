@@ -437,10 +437,30 @@ describe("photos_api", () => {
       payload: [null, 1, ["dedup-1"], 3],
     });
     expect(answer).toBe("Not done: you cancelled. Nothing was sent to Google Photos.");
-    expect(w.fake.confirms[0]?.summary).toContain("move items to the trash");
-    expect(w.fake.confirms[0]?.details).toContain('"dedup-1"');
+    const card = w.fake.confirms[0];
+    expect(card?.summary).toBe("Send a request to Google Photos that may change your library.");
+    expect(card?.content).toContain("move items to the trash");
+    expect(card?.content).toContain("unless you confirm");
+    expect(card?.details).toContain("rpcid: XwAOJf");
+    expect(card?.details).toContain('"dedup-1"');
     expect(w.helper.rpcCalls()).toHaveLength(0);
   });
+
+  for (const rpcid of ["XwAOJf", "ZZunknown1"]) {
+    test(`the card for ${rpcid} has no rpcid or JSON in summary or content`, async () => {
+      const w = await rig();
+      world = w;
+      w.fake.confirmAnswer.value = false;
+      await w.fake.callTool("photos_api", { rpcid, payload: [null, 1, ["dedup-1"], { a: 2 }] });
+      const card = w.fake.confirms[0];
+      const readable = `${card?.summary}\n${card?.content}`;
+      expect(card?.content).toBeTruthy();
+      expect(readable).not.toContain(rpcid);
+      expect(readable).not.toContain("dedup-1");
+      expect(readable).not.toMatch(/[[\]{}"]|https?:/);
+      expect(card?.details).toContain(`rpcid: ${rpcid}`);
+    });
+  }
 
   test("a confirmed write is sent once, never retried by the Helper", async () => {
     const w = await rig();

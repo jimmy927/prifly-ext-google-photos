@@ -101,16 +101,20 @@ function payloadOf(args: Args): unknown {
   }
 }
 
-/** The card for an rpcid that is not known to only read. */
+/**
+ * The card for an rpcid that is not known to only read. Summary and content are for a reader who
+ * has never seen an rpcid: no id, URL or JSON. The rpcid, source path and payload are `details`.
+ */
 function confirmSpec(rpcid: string, payload: unknown, sourcePath: string) {
   const known = KNOWN_WRITES[rpcid];
   const effect =
     known === undefined
-      ? "It is not on the read-only list, so it may change your Google Photos library."
-      : `Google Photos Toolkit knows it as: ${known}.`;
+      ? "This kind of request is not one prifly knows to only read, so it may change your Google Photos library."
+      : `This kind of request is known to ${known}.`;
   return {
     title: "Google Photos: a call that may change your library",
-    summary: `Send ${rpcid} to Google Photos. ${effect}`,
+    summary: "Send a request to Google Photos that may change your library.",
+    content: `${effect}\nNothing is sent to Google Photos unless you confirm.`,
     details: [
       `rpcid: ${rpcid}`,
       `source-path: ${sourcePath}`,
