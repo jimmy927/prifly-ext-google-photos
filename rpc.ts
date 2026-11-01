@@ -14,6 +14,12 @@ export const RPC = {
   itemInfo: "VrseUb",
   /** Face groups (people and pets): `PhotosClusteringDataService.PhotosWebReadUserClusters`. */
   people: "yQelMe",
+  /** Which files (by SHA-1) the library already holds: `swbisb`. Only reads. */
+  hashMatch: "swbisb",
+  /** Make a media item from an upload token (`CommitUpload`): `mdpdU`. A write. */
+  commit: "mdpdU",
+  addToAlbum: "E1Cajb",
+  addToSharedAlbum: "laUYf",
 } as const;
 
 /** The rpcids that read face groups; data a page got from them is face groups. */
@@ -45,6 +51,16 @@ export function albumItemsPayload(album: string, pageId: string | null, authKey:
  */
 export function peoplePayload(pageToken: string | null = null): unknown {
   return [pageToken, null, null, [[1, null, 1]]];
+}
+
+/** `E1Cajb` with an album key (GPTK `addItemsToAlbum`, `api.ts` L334-352). */
+export function addToAlbumPayload(keys: string[], album: string): unknown {
+  return [keys, album];
+}
+
+/** `laUYf` with an album key (GPTK `addItemsToSharedAlbum`, `api.ts` L354-372). */
+export function addToSharedAlbumPayload(keys: string[], album: string): unknown {
+  return [album, [2, null, keys.map((key) => [[key]]), null, null, null, [1]]];
 }
 
 export function itemInfoPayload(key: string): unknown {
@@ -95,6 +111,10 @@ export const KNOWN_WRITES: Readonly<Record<string, string>> = {
   DaSgWe: "change items' dates",
   AQNOFd: "change an item's description",
   swbisb: "match items by file hash",
+  // photos_upload's commit (photos-mcp `CommitUpload`, docs/page-notes.md "Uploads"). The bytes go
+  // before it to `UPLOAD_PATH` (upload.ts), a write too but not an rpcid, so not a key here:
+  // photos_api never sends there.
+  mdpdU: "add an uploaded file to the library as a new item",
 };
 
 export const isReadOnly = (rpcid: string): boolean => Object.hasOwn(READ_ONLY, rpcid);

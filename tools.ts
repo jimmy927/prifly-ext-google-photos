@@ -1,14 +1,16 @@
 /**
- * The tools every session sees as `mcp__prifly__photos_*`. Reads run at once; the only call that
- * can change the library is `photos_api` with an rpcid off the read-only list, which the reader
- * confirms first. A sign-in, Helper or pacing problem comes back as the tool's answer, worded for
+ * The tools every session sees as `mcp__prifly__photos_*`. Reads run at once; the only calls that
+ * can change the library are `photos_upload` and `photos_api` with an rpcid off the read-only
+ * list, each of which the reader confirms on a card first. A sign-in, Helper or pacing problem comes back as the tool's answer, worded for
  * the session to pass on, not as a tool failure.
  */
 
 import type { ExtensionTool, ExtensionToolContext } from "@prifly/extension-api";
 import { type Photos, PhotosError } from "./photos";
 import { albums, people, recent, search } from "./tools-read";
+import { MAX_UPLOAD_BYTES, MAX_UPLOADS, upload } from "./tools-upload";
 import { api, download, MAX_DOWNLOADS } from "./tools-write";
+import { TAKEN } from "./upload";
 
 type Run = (
   photos: Photos,
@@ -30,6 +32,7 @@ export const TOOL_NAMES = [
   "photos_albums",
   "photos_download",
   "photos_api",
+  "photos_upload",
 ] as const;
 
 export function photosTools(current: () => Photos | null): ExtensionTool[] {
@@ -132,6 +135,26 @@ export function photosTools(current: () => Photos | null): ExtensionTool[] {
       },
       (photos, args) => api(photos, args),
       ["rpcid", "payload"],
+    ),
+    tool(
+      "photos_upload",
+      `Uploads files from this computer into the reader's own Google Photos library, as they are (original bytes), and into one of their albums when album is given. Only when the reader asked for it: the reader confirms a card listing every file first, and Cancel answers "Not done: you cancelled". Takes ${TAKEN}, at most ${MAX_UPLOADS} files of at most ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB each. Answers each file's new media key, or why it failed.`,
+      {
+        paths: {
+          type: "array",
+          items: { type: "string", minLength: 1 },
+          minItems: 1,
+          maxItems: MAX_UPLOADS,
+          description: "Absolute paths of the files.",
+        },
+        album: {
+          type: "string",
+          minLength: 1,
+          description: "An album's key, or its exact title, as photos_albums listed it.",
+        },
+      },
+      (photos, args) => upload(photos, args),
+      ["paths"],
     ),
   ];
 }

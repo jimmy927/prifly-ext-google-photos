@@ -12,8 +12,9 @@ files land in the session's scratchpad.
 
 ## The tools
 
-All of them run at once and read; none changes the library, except `photos_api` with an rpcid off
-its read-only list, which the reader confirms on a card first (`api.confirm`).
+All of them run at once and read; none changes the library, except `photos_upload` and
+`photos_api` with an rpcid off its read-only list, each of which the reader confirms on a card
+first (`api.confirm`).
 
 | Tool | What it does |
 |---|---|
@@ -23,6 +24,7 @@ its read-only list, which the reader confirms on a card first (`api.confirm`).
 | `photos_albums` | The albums (key, title, count, shared), or with `album` the items of one. |
 | `photos_download` | Items by key as files: originals (`=d`) by default, or resized to fit `size` px (`=w<size>-h<size>`); videos (`=dv`) only with `videos: true`. Into `<scratchpad>/google-photos/` unless `dir` is given. A key no tool listed is looked up once (`VrseUb`). |
 | `photos_api` | Any rpcid with a payload, answered raw. The rpcids known to only read (`READ_ONLY` in `rpc.ts`) run at once; any other is shown on a confirm card with its payload and sent only on Confirm. Cancel answers "Not done: you cancelled". |
+| `photos_upload` | Local files (`paths`, absolute; JPEG, PNG, GIF, WebP, HEIC/HEIF, and MP4/MOV/M4V/WebM video; at most 50, each at most 200 MB, told by extension and first bytes) into the reader's own library as they are, and into an album `photos_albums` listed when `album` (its key or exact title) is given. A bad path, type, count or album is refused before anything is asked. The card lists each file's name and size, the library's account and the album; Cancel answers exactly "Not done: you cancelled" and sends nothing. Then one `swbisb` (files already there are not sent again), per file a resumable upload on its own lane and one `mdpdU` commit, sent once and never again, and one album add. The answer gives each file's new media key or why it failed; a sign-in or pacing failure stops the rest. Unverified live: `docs/page-notes.md`, "Uploads". |
 
 A signed-out browser (a redirect from the page, Google's sign-in page, a page without tokens, or a
 second 401) makes every tool answer: "Google Photos is not signed in in their browser (Chrome 154).
@@ -30,8 +32,9 @@ Ask the reader to sign in to Google Photos at https://photos.google.com in that 
 again." An unpaired Helper is said the same way.
 
 The session instructions prifly adds to every session are in `prompt.md`: the library is read-only
-for the session, downloads go to the scratchpad, writes only through `photos_api` and only on the
-reader's confirm, and never loop over the whole library.
+for the session, downloads go to the scratchpad, writes only through `photos_upload` and
+`photos_api`, only when the reader asked and only on their confirm, and never loop over the whole
+library.
 
 ## How it talks to Google Photos
 
@@ -48,7 +51,9 @@ reader's confirm, and never loop over the whole library.
 - Pace: every call to photos.google.com goes through one lane, at least 3 s apart and at most 120
   an hour (`helper.pace`, and again in `pacer.ts`, which refuses the 121st call in an hour rather
   than queueing it). Pictures (from `photos.fife.usercontent.google.com` and `*.googleusercontent.com`) have their own lane, 1 s apart, 600 an
-  hour.
+  hour. An upload's bytes have a third, `photos.google.com upload`, 1 s apart, 300 an hour; its
+  rpcs (`swbisb`, `mdpdU`, the album add) share the first.
+- An upload's bytes go to the Helper as `bodyBase64` (16 MiB a request), which it sends as bytes.
 - The status line in Settings → Extensions (`api.status`) says "Connected through Chrome 154 ·
   ada@example.com", "Signed out: sign in to Google Photos in Chrome 154" or "Not connected: pair the
   prifly Helper…". A change between connected and not shows at once; other changes at most every
@@ -65,9 +70,11 @@ person's name were confirmed live on 2026-10-14, and the notes mark what is stil
 | `prifly-extension.json` | The manifest: `helper.sites` (photos.google.com and the picture hosts) and `prompt` |
 | `prompt.md` | The session instructions |
 | `index.ts` | What prifly imports: `activate` |
-| `tools.ts` | The six tools' names, descriptions and schemas |
+| `tools.ts` | The seven tools' names, descriptions and schemas |
 | `tools-read.ts` | `photos_search`, `photos_recent`, `photos_people`, `photos_albums` |
 | `tools-write.ts` | `photos_download` and `photos_api` (with its confirm) |
+| `tools-upload.ts` | `photos_upload`: the checks, its confirm card, the per-file flow |
+| `upload.ts` | The upload's pure parts: formats, the resumable requests, `swbisb` and `mdpdU` |
 | `photos.ts` | Tokens, one paced call at a time, sign-in detection, the items the tools have listed |
 | `batchexecute.ts` | The request and answer framing |
 | `page.ts` | Reading the page HTML: tokens, `AF_initDataCallback`, `AF_dataServiceRequests` |
@@ -79,7 +86,7 @@ person's name were confirmed live on 2026-10-14, and the notes mark what is stil
 | `files.ts` | Size suffixes, file names, writing pictures |
 | `state.ts` | `state.json`: `photos_recent`'s cursor |
 | `args.ts` | Tool arguments and where files go |
-| `test/` | Fakes of `api` and `api.helper`, and tests of the framing, parsing, tools, sign-in, pacing and manifest |
+| `test/` | Fakes of `api` and `api.helper` (the upload endpoint included), and tests of the framing, parsing, tools, uploads, sign-in, pacing and manifest |
 
 ## Checks
 

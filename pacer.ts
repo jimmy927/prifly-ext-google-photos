@@ -20,9 +20,13 @@ export const HOUR_MS = 60 * 60_000;
 /** The hour's calls are used up; `retryAt` is when the oldest of them is an hour old. */
 export class PacedOut extends Error {
   readonly retryAt: number;
-  constructor(retryAt: number) {
-    super(`Google Photos calls are paced to 120 an hour; the next is allowed at ${retryAt}.`);
+  readonly perHour: number;
+  constructor(retryAt: number, perHour = 120) {
+    super(
+      `Google Photos calls are paced to ${perHour} an hour; the next is allowed at ${retryAt}.`,
+    );
     this.retryAt = retryAt;
+    this.perHour = perHour;
   }
 }
 
@@ -52,7 +56,7 @@ export class Pacer {
     this.starts = this.starts.filter((at) => now - at < HOUR_MS);
     const oldest = this.starts[0];
     if (this.starts.length >= this.maxPerHour && oldest !== undefined) {
-      throw new PacedOut(oldest + HOUR_MS);
+      throw new PacedOut(oldest + HOUR_MS, this.maxPerHour);
     }
     const last = this.starts.at(-1);
     const wait = last === undefined ? 0 : last + this.gapMs - now;

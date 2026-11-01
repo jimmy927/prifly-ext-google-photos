@@ -1,7 +1,8 @@
 /**
  * A fake of `api.helper` standing in for a browser signed in to photos.google.com: pages answer
  * with HTML, `batchexecute` with a framed answer built from the test's handler for the rpcid, and
- * picture hosts with a few bytes. Every call and `pace` is recorded. Like the real Helper it
+ * picture hosts with a few bytes, the upload endpoint as `upload` says (by default an upload that
+ * goes through). Every call and `pace` is recorded. Like the real Helper it
  * refuses a URL outside the manifest's `helper.sites`.
  */
 
@@ -13,6 +14,7 @@ import type {
   HelperFetchRequest,
   HelperFetchResponse,
 } from "@prifly/extension-api";
+import { UPLOAD_PATH } from "../upload";
 
 export class HelperError extends Error {
   readonly kind: string;
@@ -135,10 +137,44 @@ export const isPictureHost = (hostname: string): boolean =>
 
 type Rpc = (payload: unknown) => unknown;
 
+export const UPLOAD_SESSION = `https://photos.google.com${UPLOAD_PATH}?authuser=0&upload_id=fake-1&upload_protocol=resumable`;
+
+/** The upload token a finalized upload of the file named `name` answers with. */
+export const tokenFor = (name: string): string =>
+  `TOKEN${Buffer.from(name).toString("base64url")}xxxxxxxxxxxxxxxx`;
+
+/**
+ * Google's resumable upload as photos-mcp recorded it: a start answers `active` and the session
+ * address; a chunk `active`, the last one `final` and the token as the body.
+ */
+export function fakeUpload(request: HelperFetchRequest): Reply {
+  const headers = request.headers ?? {};
+  const command = headers["x-goog-upload-command"] ?? "";
+  if (command === "start") {
+    return {
+      status: 200,
+      headers: {
+        "x-goog-upload-status": "active",
+        "x-goog-upload-url": UPLOAD_SESSION,
+        "x-goog-upload-chunk-granularity": "262144",
+      },
+      body: "",
+    };
+  }
+  const last = command === "upload, finalize";
+  return {
+    status: 200,
+    headers: { "x-goog-upload-status": last ? "final" : "active", "content-type": "text/plain" },
+    body: last ? tokenFor(headers["x-goog-upload-file-name"] ?? "") : "",
+  };
+}
+
 export type FakeHelper = {
   helper: ExtensionHelperApi;
   status: ExtensionHelperStatus;
   pages: Record<string, Reply>;
+  /** The upload endpoint: by default `fakeUpload`, an upload that goes through. */
+  upload: (request: HelperFetchRequest) => Reply;
   rpcs: Record<string, Rpc>;
   /** The next batchexecute fetches answer these, in order, before the handlers. */
   rpcReplies: Reply[];
@@ -150,6 +186,8 @@ export type FakeHelper = {
   rpcCalls(rpcid?: string): FetchCall[];
   pictureCalls(): FetchCall[];
   pageCalls(): FetchCall[];
+  /** Calls to the upload endpoint: starts and chunks. */
+  uploadCalls(): FetchCall[];
 };
 
 function decode(request: HelperFetchRequest): { rpcid: string; payload: unknown } {
@@ -185,6 +223,7 @@ export function fakeHelper(status: Partial<ExtensionHelperStatus> = {}): FakeHel
         }
       );
     }
+    if (url.pathname === UPLOAD_PATH) return fake.upload(request);
     if (rpcid !== "") {
       const queued = fake.rpcReplies.shift();
       if (queued !== undefined) return queued;
@@ -197,6 +236,7 @@ export function fakeHelper(status: Partial<ExtensionHelperStatus> = {}): FakeHel
   const fake: FakeHelper = {
     status: { state: "connected", userScripts: false, browser: "Chrome 154", ...status },
     pages: { "/": { status: 200, body: SIGNED_IN_HTML } },
+    upload: fakeUpload,
     rpcs: {},
     rpcReplies: [],
     pictureReplies: [],
@@ -209,9 +249,13 @@ export function fakeHelper(status: Partial<ExtensionHelperStatus> = {}): FakeHel
       fake.calls.filter((c) => c.rpcid !== "" && (rpcid === undefined || c.rpcid === rpcid)),
     pictureCalls: () => fake.calls.filter((c) => isPictureHost(new URL(c.request.url).hostname)),
     pageCalls: () =>
-      fake.calls.filter(
-        (c) => c.rpcid === "" && new URL(c.request.url).hostname === "photos.google.com",
-      ),
+      fake.calls.filter((c) => {
+        const url = new URL(c.request.url);
+        return (
+          c.rpcid === "" && url.hostname === "photos.google.com" && url.pathname !== UPLOAD_PATH
+        );
+      }),
+    uploadCalls: () => fake.calls.filter((c) => new URL(c.request.url).pathname === UPLOAD_PATH),
     helper: {
       status: () => fake.status,
       onStatus: () => undefined,

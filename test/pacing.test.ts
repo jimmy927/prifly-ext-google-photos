@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { IMAGE_SITE, PACE, SITE } from "../helper";
+import { IMAGE_SITE, PACE, SITE, UPLOAD_PACE, UPLOAD_SITE } from "../helper";
 import { HOUR_MS, PacedOut, Pacer } from "../pacer";
 import { rawItem } from "./fake-helper";
 import { fakeClock, type Rig, rig } from "./rig";
@@ -42,7 +42,7 @@ describe("the pacer", () => {
 });
 
 describe("the plugin's pace", () => {
-  test("sets the Helper's pace for both lanes", async () => {
+  test("sets the Helper's pace for the three lanes", async () => {
     const w = await rig();
     world = w;
     expect(PACE.gapMs).toBeGreaterThanOrEqual(3000);
@@ -50,6 +50,7 @@ describe("the plugin's pace", () => {
     expect(w.helper.paces).toEqual([
       { site: SITE, pace: PACE },
       { site: IMAGE_SITE, pace: expect.objectContaining({ gapMs: 1000 }) },
+      { site: UPLOAD_SITE, pace: UPLOAD_PACE },
     ]);
   });
 

@@ -50,7 +50,7 @@ describe("no Picker, launcher, chips or flags remain", () => {
     }
   });
 
-  test("the tools registered are the six, and only they", async () => {
+  test("the tools registered are the seven, and only they", async () => {
     const w = await rig();
     world = w;
     expect(w.fake.tools().map((tool) => tool.name)).toEqual([...TOOL_NAMES]);
@@ -61,6 +61,7 @@ describe("no Picker, launcher, chips or flags remain", () => {
       "photos_albums",
       "photos_download",
       "photos_api",
+      "photos_upload",
     ]);
   });
 });

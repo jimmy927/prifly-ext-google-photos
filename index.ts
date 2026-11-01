@@ -6,7 +6,7 @@
  */
 
 import type { ExtensionApi } from "@prifly/extension-api";
-import { createHelper, PACE } from "./helper";
+import { createHelper, PACE, UPLOAD_PACE } from "./helper";
 import { type Clock, Pacer, realClock } from "./pacer";
 import { Photos } from "./photos";
 import { loadState } from "./state";
@@ -32,6 +32,7 @@ export async function activateWith(api: ExtensionApi, clock: Clock): Promise<() 
     helper,
     clock,
     pacer: new Pacer(clock, PACE.gapMs, PACE.maxPerHour),
+    uploadPacer: new Pacer(clock, UPLOAD_PACE.gapMs, UPLOAD_PACE.maxPerHour),
     state: await loadState(api.folder),
     status: new StatusLine(api, clock),
   });

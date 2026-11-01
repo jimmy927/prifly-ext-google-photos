@@ -14,6 +14,7 @@ import {
   type Outcome,
   type Readiness,
   SITE,
+  UPLOAD_SITE,
 } from "./helper";
 import { type Clock, PacedOut, type Pacer } from "./pacer";
 import { isSignInPage, readTokens } from "./page";
@@ -57,6 +58,8 @@ export type PhotosDeps = {
   helper: Helper;
   clock: Clock;
   pacer: Pacer;
+  /** The pace of an upload's bytes, apart from the rpcs' (`helper.ts`, `UPLOAD_SITE`). */
+  uploadPacer: Pacer;
   state: State;
   status: StatusLine;
 };
@@ -128,18 +131,42 @@ export class Photos {
     retry: "safe" | "never",
   ): Promise<Outcome<Fetched>> {
     this.ready();
+    await this.turn(this.deps.pacer, "Google Photos calls");
+    return await this.deps.helper.fetch(request, { site: SITE, retry });
+  }
+
+  /** Waits for a lane's turn; a used-up hour is a `PhotosError("paced")` saying when to try. */
+  private async turn(pacer: Pacer, what: string): Promise<void> {
     try {
-      await this.deps.pacer.take();
+      await pacer.take();
     } catch (caught) {
       if (caught instanceof PacedOut) {
         throw new PhotosError(
           "paced",
-          `Google Photos calls are paced to 120 an hour and this hour's are used up; the next is allowed at ${timeOf(caught.retryAt)} UTC. Tell the reader rather than waiting.`,
+          `${what} are paced to ${caught.perHour} an hour and this hour's are used up; the next is allowed at ${timeOf(caught.retryAt)} UTC. Tell the reader rather than waiting.`,
         );
       }
       throw caught;
     }
-    return await this.deps.helper.fetch(request, { site: SITE, retry });
+  }
+
+  /**
+   * One request to the upload endpoint, on the upload lane, with a long timeout for the bytes. A
+   * redirect to accounts.google.com or a 401 is a signed-out browser; any other answer is the
+   * caller's to read.
+   */
+  async upload(request: HelperFetchRequest, retry: "safe" | "never"): Promise<Fetched> {
+    this.ready();
+    await this.turn(this.deps.uploadPacer, "Uploads to Google Photos");
+    const sent = await this.deps.helper.fetch(request, {
+      site: UPLOAD_SITE,
+      retry,
+      timeoutMs: 300_000,
+    });
+    if (!sent.ok) this.failed(sent);
+    const reply = sent.value;
+    if (ON_ACCOUNTS.test(reply.url) || reply.status === 401) this.signedOut();
+    return reply;
   }
 
   private failed(outcome: { kind: string; message: string }): never {

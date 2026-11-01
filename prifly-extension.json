@@ -1,7 +1,7 @@
 {
   "id": "google-photos",
   "name": "Google Photos",
-  "description": "Your Google Photos as tools for sessions: search by text, person and date, see what is new, list people and albums, and download originals or resized copies. Read through your own signed-in browser and the prifly Helper, with the requests photos.google.com's web client sends.",
+  "description": "Your Google Photos as tools for sessions: search by text, person and date, see what is new, list people and albums, download originals or resized copies, and upload files from this computer once you confirm. Read through your own signed-in browser and the prifly Helper, with the requests photos.google.com's web client sends.",
   "version": "0.2.0",
   "main": "index.ts",
   "prompt": "prompt.md",

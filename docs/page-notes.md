@@ -174,7 +174,8 @@ before a session looks into the locked folder.
 `Pp2Xxe` locked folder, `pLFTfd` make a download (zip) link, `yCLA7` / `dnv2s` download token,
 `LjmOue` remove from shared album, `V8RKJ` / `Es7fke` save shared to library, `EtUHOe` location,
 `DaSgWe` date, `AQNOFd` description, `swbisb` match by hash. None of these was called while
-writing the plugin.
+writing the plugin. `photos_upload` calls `swbisb`, `mdpdU` (not in GPTK; see "Uploads") and
+`E1Cajb`/`laUYf`, after the reader confirms its card.
 
 ## People (face groups verified live 2026-10-14)
 
@@ -287,6 +288,64 @@ All calls to `photos.google.com` share the Helper lane `photos.google.com`: 3 s 
 Image fetches, from `photos.fife.usercontent.google.com` and `*.googleusercontent.com` alike, go on
 their own lane, `googleusercontent.com` (a lane is a name, not a host), 1 s apart and at most 600 an
 hour, since thumbnails are what the page itself loads by the dozen.
+
+An upload's bytes (the start and each chunk, to `/_/upload/uploadmedia/interactive`) go on a lane of
+their own, `photos.google.com upload`, 1 s apart and at most 300 an hour, again enforced inside the
+plugin too, so a big file's chunks never use up the hour's 120 rpcs. The rpcs an upload makes
+(`swbisb` once per call, `mdpdU` once per file, `E1Cajb`/`laUYf` once per call with an album) stay
+on the `photos.google.com` lane with every other rpc.
+
+## Uploads (`photos_upload`): unverified live
+
+**Sources.** Google Photos Toolkit has **no upload**: its `src/api/api.ts` (`main` at `6db9ab3`,
+fetched 2026-11-01) has `getRemoteMatchesByHash` (`swbisb`, L171-186) and the album adds
+(`addItemsToAlbum` `E1Cajb` L334-352, `addItemsToSharedAlbum` `laUYf` L354-372), and no
+`mdpdU` and no upload endpoint. The only public source for the upload itself is photos-mcp
+(`github.com/benjamin-di/google-photos-mcp`, `HEAD` `4c63ea7`, PyPI `google-photos-mcp` 0.12.12):
+`docs/PAYLOADS.md` "Uploads", `src/photos_mcp/upload.py` and `GoogleTransport.upload_bytes` in
+`transport.py`, recorded from photos.google.com's "Import photos from your computer" (2026-10,
+build `boq_photosuiserver_20261019`, one small PNG). Everything below is that recording; none of it
+has been sent from this plugin.
+
+1. **Already there?** `swbisb` with `[[sha1_base64, …], null, 3, 0]` (GPTK and photos-mcp agree),
+   the SHA-1 in standard padded base64. The answer is `[]`, or `[[[hash, [media_key, [thumb, w, h,
+   …], taken, dedup_key, tz, uploaded, …]], …]]` (GPTK's `swbisb.json` fixture has this shape).
+   A file whose hash is there is not uploaded; the plugin sends all of a call's hashes in one
+   `swbisb` (GPTK sends several; photos-mcp one).
+2. **Start:** `POST https://photos.google.com/_/upload/uploadmedia/interactive?authuser=0`, no `at`
+   token, headers `x-goog-hash: sha1=<b64>`, `x-goog-upload-protocol: resumable`,
+   `x-goog-upload-file-name` (non-ASCII as `_`), `x-goog-upload-header-content-length: <size>`,
+   `x-goog-upload-command: start`, `content-type: application/x-www-form-urlencoded;charset=UTF-8`.
+   The body is a protobuf: `08 02 10 01 18 01 20 01 38 <size varint> 40 01` (fields 1-4 and 8
+   meaning unknown, field 7 the size). The answer: `200`, `x-goog-upload-status: active`,
+   `x-goog-upload-url` (the same path plus `upload_id` and `upload_protocol=resumable`),
+   `x-goog-upload-chunk-granularity: 262144`. The plugin refuses an upload URL off that path.
+3. **Bytes:** `POST` to that URL, `x-goog-hash` and `x-goog-upload-file-name` again,
+   `x-goog-upload-offset`, `x-goog-upload-command: upload` (or `upload, finalize` for the last),
+   `content-type: application/x-www-form-urlencoded;charset=utf-8`, 16 MiB chunks. The last answers
+   `x-goog-upload-status: final` and the **upload token** as its body (base64 text, ~490 characters
+   for the recorded file). Nothing is in the library yet; a chunk is never sent twice.
+4. **Commit:** `mdpdU` with `[[[upload_token, file_name, modified_ms, 2, 2]]]` (the trailing 2s are
+   the web app's, meaning unknown; `modified_ms` is the file's mtime, as the app sends
+   `File.lastModified`; Google uses the file's EXIF date when it has one). The answer is
+   `[[[upload_token, record, 0]]]` with `record[0]` the new media key. A write: sent once, never
+   again, even after a 400 or a lost answer, and a failure says it may have gone through.
+5. **Album:** `E1Cajb` `[[keys], album_key]`, or `laUYf` for a shared album (GPTK), once for all the
+   call's items. The album must be one `photos_albums` listed, by key or exact title.
+
+**Unverified, and how a live check would settle it.** (a) The shapes above against today's build.
+(b) That the Helper sees the upload's response headers (`x-goog-upload-url`, `-status`): its
+`fetch` runs in the extension's service worker with host permission for photos.google.com, where
+CORS does not hide headers, and returns every header (`prifly-helper` `src/commands/fetch.ts`), but
+this has not been seen. (c) That a 16 MiB chunk (about 22 MB of base64 in one Helper frame) goes
+through the Helper's WebSocket; the host accepts frames up to 64 MB from the browser, and nothing
+caps what it sends, but nothing that large has been sent. (d) Quality: the original bytes are
+sent; whether Google keeps them at "Original quality" or "Storage saver" follows the account's
+upload-size setting, as for the web app (not checked). The smallest live check is
+`photos_upload {paths: ["<a small JPEG>"]}`, confirmed by the reader, then `photos_recent`.
+
+The binary bodies need nothing new: `HelperFetchRequest.bodyBase64` (extension-api v0.7.0) is
+decoded to bytes by the Helper before its `fetch` (`prifly-helper` `src/commands/fetch.ts`, L124).
 
 ## Photo count for the status line
 
